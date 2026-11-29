@@ -71,6 +71,7 @@ describe('DataService', () => {
         '/catalog/categories',
         '/catalog/labs',
         '/catalog/resources',
+        '/report/cycle-time',
         '/report/equipment-status',
         '/report/kpis',
         '/report/top-resources',
@@ -302,6 +303,7 @@ describe('DataService', () => {
         { labId: 1, bucketHour: '2026-11-23T11:00:00', bookingsCount: 2, avgCycleMinutes: 30 },
         { labId: 1, bucketHour: '2026-11-23T12:00:00', bookingsCount: 1, avgCycleMinutes: null },
       ]);
+      service.cycleTime.set({ days: 7, returned: 2, cancelled: 0, inProgress: 0, avgCycleMinutes: 60, maxCycleMinutes: 90 });
       service.bookings.set([
         booking(1, 'APROBADA'),
         booking(2, 'DEVUELTA'),
