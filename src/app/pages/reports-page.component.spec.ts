@@ -33,12 +33,13 @@ describe('ReportsPageComponent', () => {
       { labId: 1, bucketHour: '2026-11-23T10:00:00', bookingsCount: 4, avgCycleMinutes: 120 },
       { labId: 1, bucketHour: '2026-11-23T11:00:00', bookingsCount: 1, avgCycleMinutes: 60 },
     ]);
+    data.cycleTime.set({ days: 7, returned: 2, cancelled: 0, inProgress: 0, avgCycleMinutes: 90, maxCycleMinutes: 120 });
     data.bookings.set([booking(1, 'APROBADA'), booking(2, 'DEVUELTA'), booking(3, 'CANCELADA'), booking(4, 'SOLICITADA')]);
     fixture.detectChanges();
 
     expect(kpi('Reservas (24h)')).toBe('5');
     expect(kpi('Tasa Aprobación (todas)')).toBe('50%');
-    expect(kpi('Tiempo de Ciclo Prom. (24h)')).toBe('1.5h');
+    expect(kpi('Tiempo de Ciclo Prom. (7d)')).toBe('1.5h');
     expect(kpi('Tasa Cancelación (todas)')).toBe('25%');
   });
 
