@@ -1,6 +1,7 @@
 import { Component, inject, signal, computed, Output, EventEmitter } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 import { DataService } from '../services/data.service';
 import { AuthService } from '../services/auth.service';
 import {
@@ -35,7 +36,7 @@ import {
             <lucide-icon [img]="X" size="18" />
           </button>
         </div>
-        <div class="p-6 space-y-4">
+        <div class="p-4 sm:p-8 space-y-6">
           @if (error()) {
             <div class="text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
               {{ error() }}
@@ -123,7 +124,6 @@ export class NewReservationModalComponent {
   @Output() close = new EventEmitter<void>();
   @Output() saved = new EventEmitter<CreateBookingRequest>();
 
-  // ─── Selector de recurso con búsqueda ──────────────────────────────────
   resourceSearch = '';
   selectedResource = signal<CatalogResource | null>(null);
   showResourceList = signal(false);
@@ -137,12 +137,9 @@ export class NewReservationModalComponent {
   error = signal<string | null>(null);
 
   constructor() {
-    // Refresca el catálogo al abrir el modal por si cambió desde el último load.
     this.dataService.loadResources();
   }
 
-  // Métodos normales (no computed): ver nota en canSubmit() más abajo — leen
-  // campos planos ligados con ngModel, que un computed() nunca "vería" cambiar.
   filteredResources(): CatalogResource[] {
     const term = this.resourceSearch.trim().toLowerCase();
     const list = this.dataService.resources();
@@ -167,8 +164,6 @@ export class NewReservationModalComponent {
   }
 
   onResourceSearchChange(): void {
-    // Si el usuario sigue tipeando después de haber elegido uno, invalida la
-    // selección para forzar a elegir de nuevo de la lista.
     const sel = this.selectedResource();
     if (sel && this.resourceSearch !== sel.name) {
       this.selectedResource.set(null);
@@ -177,17 +172,9 @@ export class NewReservationModalComponent {
   }
 
   onResourceBlur(): void {
-    // Delay para que el (mousedown) de una opción alcance a dispararse antes
-    // de que el blur oculte la lista (si usáramos (click), el blur del input
-    // ocurre primero y la lista desaparece antes del click).
     setTimeout(() => this.showResourceList.set(false), 150);
   }
 
-  // OJO: NO usar computed() acá — computed() solo se recalcula cuando cambia
-  // un signal leído dentro de él, y date/purpose son campos planos ligados
-  // con ngModel, no signals. Un computed() nunca los "vería" cambiar y
-  // quedaría cacheado en el valor inicial (false) para siempre. Un método
-  // normal sí se reevalúa en cada ciclo de detección de cambios.
   canSubmit(): boolean {
     return !!this.selectedResource() && !!this.date && !!this.startHour && !!this.endHour && !!this.purpose.trim();
   }
@@ -214,12 +201,11 @@ export class NewReservationModalComponent {
   standalone: true,
   imports: [CommonModule, FormsModule, LucideAngularModule, NewReservationModalComponent],
   template: `
-    <div class="p-6">
+    <div class="p-4 sm:p-8">
       @if (showModal()) {
         <app-new-reservation-modal (close)="showModal.set(false)" (saved)="onSaved($event)" />
       }
 
-      <!-- Header -->
       <div class="flex items-center justify-between mb-6">
         <div>
           <h1 class="text-xl font-bold text-gray-900">Gestión de Reservas</h1>
@@ -240,7 +226,6 @@ export class NewReservationModalComponent {
         </div>
       }
 
-      <!-- Status filter chips -->
       <div class="flex flex-wrap gap-2 mb-4">
         <button
           (click)="filterStatus.set('ALL')"
@@ -262,7 +247,6 @@ export class NewReservationModalComponent {
         }
       </div>
 
-      <!-- Search bar -->
       <div class="flex gap-3 mb-4">
         <div class="relative flex-1 max-w-sm">
           <lucide-icon [img]="Search" size="14" class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
@@ -270,7 +254,7 @@ export class NewReservationModalComponent {
             [ngModel]="search()"
             (ngModelChange)="search.set($event)"
             placeholder="Buscar por ID, recurso, solicitante..."
-            class="w-full border border-gray-200 rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-[#5cb85c] bg-white"
+            class="w-full border border-gray-200 rounded-lg pl-11 pr-3 py-2 text-sm focus:outline-none focus:border-[#5cb85c] bg-white"
           />
         </div>
         <button (click)="data.refreshBookings()" class="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600 hover:border-gray-400 transition-colors bg-white">
@@ -278,7 +262,6 @@ export class NewReservationModalComponent {
         </button>
       </div>
 
-      <!-- Table -->
       <div class="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
@@ -330,7 +313,6 @@ export class NewReservationModalComponent {
                   </td>
                 </tr>
 
-                <!-- Detalle: se despliega justo debajo de la reserva seleccionada -->
                 @if (selected(); as sel) {
                   @if (sel.id === b.id) {
                     <tr class="detail-row">
@@ -342,7 +324,7 @@ export class NewReservationModalComponent {
                               <lucide-icon [img]="X" size="14" />
                             </button>
                           </div>
-                          <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                          <div class="grid grid-cols-2 md:grid-cols-4 gap-6 mb-4">
                             <div><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Recurso</p><p class="text-sm font-medium text-gray-800">{{ sel.resourceNombre || ('Recurso #' + sel.resourceId) }}</p></div>
                             <div><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Solicitante</p><p class="text-sm font-medium text-gray-800">{{ sel.studentEmail }}</p></div>
                             <div><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Propósito</p><p class="text-sm font-medium text-gray-800">{{ sel.purpose }}</p></div>
@@ -386,7 +368,7 @@ export class NewReservationModalComponent {
         </div>
       </div>
 
-      <p class="text-xs text-gray-400 mt-3 font-mono">POST /api/bookings · GET /api/bookings?status=&amp;from=&amp;to= · PUT /api/bookings/&#123;id&#125;/status</p>
+      <p class="text-xs text-gray-400 mt-3">Cada reserva sigue su flujo: Solicitada → Aprobada → En preparación → En uso → Devuelta, o se cancela cuando corresponde.</p>
     </div>
   `,
 })
@@ -401,17 +383,16 @@ export class BookingsPageComponent {
 
   data = this.dataService;
 
-  /** Igual que @PreAuthorize("hasAnyRole('ESTUDIANTE','TECNICO','ADMIN')") en el backend. */
   canCreateBooking(): boolean {
     return this.auth.hasAnyRole('ESTUDIANTE', 'TECNICO', 'ADMIN');
   }
 
-  /** Igual que @PreAuthorize("hasAnyRole('TECNICO','ADMIN')") en el backend. */
   canChangeStatus(): boolean {
     return this.auth.hasAnyRole('TECNICO', 'ADMIN');
   }
 
-  search = signal('');
+  private route = inject(ActivatedRoute);
+  search = signal(this.route.snapshot.queryParamMap.get('q') ?? '');
   filterStatus = signal<BookingStatus | 'ALL'>('ALL');
   showModal = signal(false);
   selected = signal<Booking | null>(null);
@@ -426,7 +407,6 @@ export class BookingsPageComponent {
   statusClass(s: BookingStatus): string {
     return STATUS_CLASSES[s];
   }
-  /** Transiciones válidas desde el estado actual, según la máquina de estados real del backend. */
   transitionsFor(s: BookingStatus): BookingStatus[] {
     return VALID_TRANSITIONS[s];
   }
@@ -490,3 +470,4 @@ export class BookingsPageComponent {
     });
   }
 }
+

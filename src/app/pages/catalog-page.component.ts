@@ -1,6 +1,7 @@
 import { Component, inject, signal, computed, Input, Output, EventEmitter } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 import { DataService } from '../services/data.service';
 import { AuthService } from '../services/auth.service';
 import {
@@ -23,7 +24,6 @@ import {
   X,
 } from 'lucide-angular';
 
-/** Mapea la pestaña activa al ResourceType real que se crea/filtra. */
 const TAB_RESOURCE_TYPE: Record<Exclude<CatalogTab, 'labs'>, ResourceType> = {
   equipment: 'EQUIPO',
   supplies: 'INSUMO',
@@ -42,7 +42,7 @@ const TAB_RESOURCE_TYPE: Record<Exclude<CatalogTab, 'labs'>, ResourceType> = {
             <lucide-icon [img]="X" size="18" />
           </button>
         </div>
-        <div class="p-6 space-y-4">
+        <div class="p-4 sm:p-8 space-y-6">
           @if (error()) {
             <div class="text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{{ error() }}</div>
           }
@@ -85,8 +85,6 @@ export class NewLabModalComponent {
   submitting = signal(false);
   error = signal<string | null>(null);
 
-  // Método normal (no computed): lee campos planos ligados con ngModel, no
-  // signals — un computed() no se recalcularía cuando cambian.
   canSubmit(): boolean {
     return !!this.name.trim() && this.capacity !== null && this.capacity >= 0;
   }
@@ -114,7 +112,7 @@ export class NewLabModalComponent {
             <lucide-icon [img]="X" size="18" />
           </button>
         </div>
-        <div class="p-6 space-y-4">
+        <div class="p-4 sm:p-8 space-y-6">
           @if (error()) {
             <div class="text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{{ error() }}</div>
           }
@@ -160,7 +158,7 @@ export class NewLabModalComponent {
             <div>
               <label class="block text-xs font-semibold text-gray-600 mb-1.5">Número de serie *</label>
               <input type="text" [(ngModel)]="serialNumber" placeholder="Ej: UM-S5-001" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[#5cb85c] bg-gray-50" />
-              <p class="text-[11px] text-gray-400 mt-1">Obligatorio y único — así lo exige ms-campuslab-catalog para equipos.</p>
+              <p class="text-[11px] text-gray-400 mt-1">Obligatorio y único para cada equipo.</p>
             </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
@@ -195,11 +193,6 @@ export class NewResourceModalComponent {
   @Output() close = new EventEmitter<void>();
   @Output() saved = new EventEmitter<CreateResourceRequest>();
 
-  /**
-   * Tipo de recurso a crear: lo define la pestaña activa del catálogo. Antes estaba fijo en
-   * 'EQUIPO', así que en "Insumos" el formulario mostraba los campos de un equipo y el padre
-   * cambiaba el tipo recién al guardar (sin unitOfMeasure => 409 "Los INSUMOS requieren 'unitOfMeasure'").
-   */
   @Input() resourceType: ResourceType = 'EQUIPO';
 
   name = '';
@@ -218,10 +211,6 @@ export class NewResourceModalComponent {
   labs = this.dataService.labs;
   categories = this.dataService.categories;
 
-  // Refleja las validaciones reales de ResourceService en ms-campuslab-catalog:
-  // EQUIPO exige quantityTotal + equipment.serialNumber; INSUMO exige
-  // quantityTotal + unitOfMeasure. Validar acá evita un viaje al backend
-  // solo para recibir un 409 por un campo vacío.
   canSubmit(): boolean {
     if (!this.name.trim() || this.labId === null || this.categoryId === null) return false;
     if (this.quantityTotal === null || this.quantityTotal < 0) return false;
@@ -257,7 +246,7 @@ export class NewResourceModalComponent {
   standalone: true,
   imports: [CommonModule, FormsModule, LucideAngularModule, NewLabModalComponent, NewResourceModalComponent],
   template: `
-    <div class="p-6">
+    <div class="p-4 sm:p-8">
       @if (showLabModal()) {
         <app-new-lab-modal (close)="showLabModal.set(false)" (saved)="onLabSaved($event)" />
       }
@@ -269,7 +258,6 @@ export class NewResourceModalComponent {
         />
       }
 
-      <!-- Header -->
       <div class="flex items-center justify-between mb-6">
         <div>
           <h1 class="text-xl font-bold text-gray-900">Catálogo de Recursos</h1>
@@ -293,7 +281,6 @@ export class NewResourceModalComponent {
         <div class="mb-4 text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{{ actionError() }}</div>
       }
 
-      <!-- Tabs -->
       <div class="flex gap-1 bg-gray-100 rounded-lg p-1 mb-5 w-fit">
         @for (t of tabs(); track t.id) {
           <button
@@ -311,22 +298,20 @@ export class NewResourceModalComponent {
         }
       </div>
 
-      <!-- Search -->
       <div class="relative mb-4 max-w-sm">
         <lucide-icon [img]="Search" size="14" class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
         <input
           [ngModel]="search()"
           (ngModelChange)="search.set($event)"
           [placeholder]="searchPlaceholder()"
-          class="w-full border border-gray-200 rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-[#5cb85c] bg-white"
+          class="w-full border border-gray-200 rounded-lg pl-11 pr-3 py-2 text-sm focus:outline-none focus:border-[#5cb85c] bg-white"
         />
       </div>
 
-      <!-- Labs grid -->
       @if (tab() === 'labs') {
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
           @for (lab of filteredLabs(); track lab.id) {
-            <div class="bg-white border border-gray-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
+            <div class="bg-white border border-gray-200 rounded-xl p-6 shadow-sm hover:shadow-md transition-shadow">
               <div class="flex items-start justify-between mb-3">
                 <div>
                   <span class="text-xs font-mono text-gray-400">#{{ lab.id }}</span>
@@ -346,7 +331,6 @@ export class NewResourceModalComponent {
         </div>
       }
 
-      <!-- Equipment table -->
       @if (tab() === 'equipment') {
         <div class="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
           <div class="overflow-x-auto">
@@ -396,7 +380,6 @@ export class NewResourceModalComponent {
         </div>
       }
 
-      <!-- Supplies table -->
       @if (tab() === 'supplies') {
         <div class="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
           <div class="overflow-x-auto">
@@ -446,7 +429,7 @@ export class NewResourceModalComponent {
         </div>
       }
 
-      <p class="text-xs text-gray-400 mt-3 font-mono">GET /api/catalog/resources · POST /api/catalog/resources · PUT /api/catalog/resources/&#123;id&#125;/stock</p>
+      <p class="text-xs text-gray-400 mt-3">Administra laboratorios, equipos e insumos: crea, edita y ajusta el stock disponible desde esta sección.</p>
     </div>
   `,
 })
@@ -463,18 +446,17 @@ export class CatalogPageComponent {
 
   data = this.dataService;
 
-  /** Igual que @PreAuthorize("hasRole('ADMIN')") en el backend (crear/editar labs y recursos). */
   canManageCatalog(): boolean {
     return this.auth.hasRole('ADMIN');
   }
 
-  /** Igual que @PreAuthorize("hasAnyRole('ADMIN','TECNICO')") en el backend (ajustar stock). */
   canAdjustStock(): boolean {
     return this.auth.hasAnyRole('ADMIN', 'TECNICO');
   }
 
   tab = signal<CatalogTab>('labs');
-  search = signal('');
+  private route = inject(ActivatedRoute);
+  search = signal(this.route.snapshot.queryParamMap.get('q') ?? '');
   showLabModal = signal(false);
   showResourceModal = signal(false);
   actionError = signal<string | null>(null);
@@ -548,13 +530,11 @@ export class CatalogPageComponent {
     });
   }
 
-  /** Tipo de recurso que se crea según la pestaña activa (equipos o insumos). */
   activeResourceType(): ResourceType {
     return TAB_RESOURCE_TYPE[this.tab() as 'equipment' | 'supplies'] ?? 'EQUIPO';
   }
 
   onResourceSaved(payload: CreateResourceRequest): void {
-    // El tipo ya viene correcto desde el formulario (recibió la pestaña activa): no se reescribe aquí
     this.dataService.createResource(payload).subscribe({
       next: () => this.showResourceModal.set(false),
       error: (err) => {
@@ -586,3 +566,4 @@ export class CatalogPageComponent {
     });
   }
 }
+
