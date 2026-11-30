@@ -4,6 +4,7 @@ import { RouterOutlet, RouterLink, RouterLinkActive, Router } from '@angular/rou
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../services/auth.service';
 import { DataService } from '../services/data.service';
+import { SCREEN_ROLES } from '../services/permissions';
 import { PageId } from '../models';
 import {
   LucideAngularModule,
@@ -149,7 +150,7 @@ interface NavItem {
 
       <nav class="bg-[#212330] border-b border-[#2d3045] shrink-0 z-10">
         <div class="flex items-stretch px-2 sm:px-4 h-11 gap-1 overflow-x-auto">
-          @for (item of navItems; track item.id) {
+          @for (item of visibleNavItems(); track item.id) {
             <a
               [routerLink]="item.path"
               routerLinkActive="nav-item-active"
@@ -187,7 +188,7 @@ export class LayoutComponent {
 
   readonly bookingResults = computed(() => {
     const q = this.norm(this.searchQuery());
-    if (q.length < 2) return [];
+    if (q.length < 2 || !this.canSee('bookings')) return [];
     return this.data
       .bookings()
       .filter((b) => {
@@ -209,7 +210,7 @@ export class LayoutComponent {
 
   readonly labResults = computed(() => {
     const q = this.norm(this.searchQuery());
-    if (q.length < 2) return [];
+    if (q.length < 2 || !this.canSee('catalog')) return [];
     return this.data
       .labs()
       .filter(
@@ -223,7 +224,7 @@ export class LayoutComponent {
 
   readonly resourceResults = computed(() => {
     const q = this.norm(this.searchQuery());
-    if (q.length < 2) return [];
+    if (q.length < 2 || !this.canSee('catalog')) return [];
     return this.data
       .resources()
       .filter((r) => {
@@ -281,6 +282,12 @@ export class LayoutComponent {
     { id: 'reports', label: 'Reportería', path: '/reports' },
     { id: 'audit', label: 'Auditoría', path: '/audit' },
   ];
+
+  readonly visibleNavItems = computed(() => this.navItems.filter((item) => this.canSee(item.id)));
+
+  private canSee(page: PageId): boolean {
+    return this.auth.hasAnyRole(...SCREEN_ROLES[page]);
+  }
 
   toggleMenu(): void {
     this.menuOpen = !this.menuOpen;

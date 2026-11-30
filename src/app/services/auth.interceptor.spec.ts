@@ -3,29 +3,20 @@ import { TestBed, fakeAsync, flushMicrotasks } from '@angular/core/testing';
 import { HTTP_INTERCEPTORS, HttpClient, provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
-import { AccountInfo, AuthenticationResult } from '@azure/msal-browser';
 import { AuthInterceptor } from './auth.interceptor';
-import {
-  MsalMock,
-  accountWithRoles,
-  createMsalMock,
-  fakeJwt,
-  provideMsalMock,
-} from '../../testing/msal-testing';
+import { MsalMock, accountWithRoles, createMsalMock, provideMsalMock } from '../../testing/msal-testing';
 
 describe('AuthInterceptor', () => {
   const URL = 'http://localhost:8080/api/bookings';
-  const nowSec = () => Math.floor(Date.now() / 1000);
-  const validToken = () => fakeJwt({ exp: nowSec() + 3600 });
-  const expiringToken = () => fakeJwt({ exp: nowSec() + 60 });
 
   let msal: MsalMock;
   let http: HttpClient;
   let backend: HttpTestingController;
   let router: Router;
 
-  function setup(accounts: AccountInfo[], active: AccountInfo | null = accounts[0] ?? null) {
-    msal = createMsalMock(accounts, active);
+  beforeEach(() => {
+    spyOn(console, 'error');
+    msal = createMsalMock([accountWithRoles(['ADMIN'])]);
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
@@ -39,99 +30,23 @@ describe('AuthInterceptor', () => {
     backend = TestBed.inject(HttpTestingController);
     router = TestBed.inject(Router);
     spyOn(router, 'navigate').and.resolveTo(true);
-  }
+  });
 
   afterEach(() => backend.verify());
 
-  it('sin sesión deja pasar la petición sin Authorization', () => {
-    setup([]);
+  it('no agrega Authorization por su cuenta (eso lo hace MsalInterceptor)', () => {
     http.get(URL).subscribe();
     const req = backend.expectOne(URL);
     expect(req.request.headers.has('Authorization')).toBeFalse();
     req.flush([]);
   });
-
-  it('con cuentas pero sin cuenta activa tampoco agrega el token', () => {
-    setup([accountWithRoles(['ADMIN'])], null);
-    http.get(URL).subscribe();
-    const req = backend.expectOne(URL);
-    expect(req.request.headers.has('Authorization')).toBeFalse();
-    req.flush([]);
-  });
-
-  it('agrega "Bearer <id_token>" con el token en caché si aún le queda vida', fakeAsync(() => {
-    const token = validToken();
-    setup([accountWithRoles(['ADMIN'], { idToken: token })]);
-
-    http.get(URL).subscribe();
-    flushMicrotasks();
-
-    const req = backend.expectOne(URL);
-    expect(req.request.headers.get('Authorization')).toBe(`Bearer ${token}`);
-    expect(msal.spies.acquireTokenSilent).not.toHaveBeenCalled();
-    req.flush([]);
-  }));
-
-  it('si el token está por vencer lo refresca en silencio y envía el nuevo', fakeAsync(() => {
-    const account = accountWithRoles(['ADMIN'], { idToken: expiringToken() });
-    setup([account]);
-    const fresh = validToken();
-    msal.spies.acquireTokenSilent.and.resolveTo({ idToken: fresh } as AuthenticationResult);
-
-    http.get(URL).subscribe();
-    flushMicrotasks();
-
-    const req = backend.expectOne(URL);
-    expect(msal.spies.acquireTokenSilent).toHaveBeenCalledOnceWith({ scopes: ['openid', 'profile'], account });
-    expect(req.request.headers.get('Authorization')).toBe(`Bearer ${fresh}`);
-    expect(account.idToken).toBe(fresh);
-    req.flush([]);
-  }));
-
-  it('si el refresco silencioso falla, envía el token que tenía', fakeAsync(() => {
-    const old = expiringToken();
-    setup([accountWithRoles(['ADMIN'], { idToken: old })]);
-    msal.spies.acquireTokenSilent.and.rejectWith(new Error('interaction_required'));
-
-    http.get(URL).subscribe();
-    flushMicrotasks();
-
-    const req = backend.expectOne(URL);
-    expect(req.request.headers.get('Authorization')).toBe(`Bearer ${old}`);
-    req.flush([]);
-  }));
-
-  it('un token ilegible se trata como vencido y se intenta refrescar', fakeAsync(() => {
-    setup([accountWithRoles(['ADMIN'], { idToken: 'no-es-un-jwt' })]);
-    msal.spies.acquireTokenSilent.and.resolveTo({ idToken: 'nuevo' } as AuthenticationResult);
-
-    http.get(URL).subscribe();
-    flushMicrotasks();
-
-    const req = backend.expectOne(URL);
-    expect(req.request.headers.get('Authorization')).toBe('Bearer nuevo');
-    req.flush([]);
-  }));
-
-  it('sin token en caché ni refresco posible, no agrega Authorization', fakeAsync(() => {
-    setup([accountWithRoles(['ADMIN'])]);
-    msal.spies.acquireTokenSilent.and.resolveTo(null as unknown as AuthenticationResult);
-
-    http.get(URL).subscribe();
-    flushMicrotasks();
-
-    const req = backend.expectOne(URL);
-    expect(req.request.headers.has('Authorization')).toBeFalse();
-    req.flush([]);
-  }));
 
   describe('errores del backend', () => {
     function request(status: number): unknown {
-      setup([accountWithRoles(['ADMIN'], { idToken: validToken() })]);
       let error: unknown;
       http.get(URL).subscribe({ error: (e) => (error = e) });
-      flushMicrotasks();
       backend.expectOne(URL).flush({}, { status, statusText: 'x' });
+      flushMicrotasks();
       return error;
     }
 

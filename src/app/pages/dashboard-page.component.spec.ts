@@ -62,6 +62,15 @@ describe('DashboardPageComponent', () => {
     expect(text()).toContain('3 en uso');
   });
 
+  it('"Nueva Reserva" se ofrece a quien puede ver Reservas, no al auditor', () => {
+    create(['ESTUDIANTE']);
+    expect(text()).toContain('Nueva Reserva');
+
+    TestBed.resetTestingModule();
+    create(['AUDITOR']);
+    expect(text()).not.toContain('Nueva Reserva');
+  });
+
   it('el anillo de ocupación refleja el porcentaje', () => {
     create(['ADMIN']);
     const comp = fixture.componentInstance;

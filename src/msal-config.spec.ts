@@ -19,4 +19,8 @@ describe('Configuración de MSAL', () => {
   it('el login es por redirect, no por popup', () => {
     expect(msalGuardConfigFactory().interactionType).toBe(InteractionType.Redirect);
   });
+
+  it('el guard pide el scope de la API al iniciar sesión', () => {
+    expect(msalGuardConfigFactory().authRequest).toEqual({ scopes: [environment.azure.apiScope] });
+  });
 });

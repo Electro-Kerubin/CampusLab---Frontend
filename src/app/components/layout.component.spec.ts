@@ -5,12 +5,13 @@ import { Router, provideRouter } from '@angular/router';
 import { LayoutComponent } from './layout.component';
 import { AuthService } from '../services/auth.service';
 import { DataService } from '../services/data.service';
-import { AppUser, Booking, CatalogResource, Lab } from '../models';
+import { AppUser, Booking, CatalogResource, Lab, Role } from '../models';
 
 describe('LayoutComponent', () => {
+  let userRoles: Role[];
   let fixture: ComponentFixture<LayoutComponent>;
   let comp: LayoutComponent;
-  let auth: { currentUser: ReturnType<typeof signal<AppUser | null>>; logout: jasmine.Spy };
+  let auth: { currentUser: ReturnType<typeof signal<AppUser | null>>; logout: jasmine.Spy; hasAnyRole: (...r: Role[]) => boolean };
   let router: Router;
   const root = () => fixture.nativeElement as HTMLElement;
   const text = () => root().textContent ?? '';
@@ -20,6 +21,7 @@ describe('LayoutComponent', () => {
   const resources = signal<CatalogResource[]>([]);
 
   beforeEach(() => {
+    userRoles = ['ADMIN'];
     auth = {
       currentUser: signal<AppUser | null>({
         name: 'Carmen Vidal',
@@ -29,6 +31,7 @@ describe('LayoutComponent', () => {
         roles: ['ADMIN'],
       }),
       logout: jasmine.createSpy('logout').and.resolveTo(),
+      hasAnyRole: (...r: Role[]) => r.some((x) => userRoles.includes(x)),
     };
     bookings.set([
       { id: 3, resourceId: 301, resourceNombre: 'Sala Cómputo C1', studentEmail: 'ana@duocuc.cl', purpose: 'Render' } as Booking,
@@ -50,6 +53,19 @@ describe('LayoutComponent', () => {
     fixture = TestBed.createComponent(LayoutComponent);
     comp = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  const menuFor = (roles: Role[]) => {
+    userRoles = roles;
+    const other = TestBed.createComponent(LayoutComponent);
+    other.detectChanges();
+    return Array.from((other.nativeElement as HTMLElement).querySelectorAll('nav a'), (a) => a.textContent?.trim());
+  };
+
+  it('el menú muestra solo las pantallas que permite el rol', () => {
+    expect(menuFor(['TECNICO'])).toEqual(['Dashboard', 'Reservas', 'Catálogo de Recursos']);
+    expect(menuFor(['ESTUDIANTE'])).toEqual(['Dashboard', 'Reservas']);
+    expect(menuFor(['AUDITOR'])).toEqual(['Dashboard', 'Auditoría']);
   });
 
   it('muestra las 5 secciones de navegación con sus rutas', () => {
