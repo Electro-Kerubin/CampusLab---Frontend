@@ -3,6 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 
 import { DataService } from './data.service';
+import { provideAuthRoles } from '../../testing/auth-testing';
 
 /**
  * KPI "tiempo de ciclo" (solicitud -> devolución) que ms-campuslab-report calcula con el tópico Kafka audit.timeline
@@ -14,7 +15,7 @@ describe('DataService: tiempo de ciclo (Kafka audit.timeline)', () => {
 
   beforeEach(() => {
     spyOn(console, 'warn');   // el servicio avisa por consola cuando un endpoint no responde
-    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(), provideAuthRoles()] });
     data = TestBed.inject(DataService);
     http = TestBed.inject(HttpTestingController);
     // Las demás cargas iniciales del constructor no interesan en estas pruebas

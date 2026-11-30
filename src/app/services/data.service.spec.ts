@@ -4,7 +4,8 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { DataService } from './data.service';
 import { environment } from '../../environments/environment';
-import { Booking, BookingStatus, CatalogResource } from '../models';
+import { Booking, BookingStatus, CatalogResource, Role } from '../models';
+import { provideAuthRoles } from '../../testing/auth-testing';
 
 const booking = (id: number, status: BookingStatus, extra: Partial<Booking> = {}): Booking => ({
   id,
@@ -52,7 +53,7 @@ describe('DataService', () => {
     spyOn(console, 'warn');
     spyOn(console, 'error');
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideAuthRoles()],
     });
     service = TestBed.inject(DataService);
     http = TestBed.inject(HttpTestingController);
@@ -359,3 +360,27 @@ describe('DataService', () => {
     });
   });
 });
+
+describe('DataService: la auditoría solo se pide con rol ADMIN o AUDITOR', () => {
+  function auditRequests(roles: Role[]): number {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideAuthRoles(roles)],
+    });
+    const data = TestBed.inject(DataService);
+    data.refreshBookings();
+    return TestBed.inject(HttpTestingController).match((r) => r.url.startsWith(`${API}/audit`)).length;
+  }
+
+  it('ADMIN y AUDITOR la cargan al iniciar y al refrescar', () => {
+    expect(auditRequests(['ADMIN'])).toBe(2);
+    TestBed.resetTestingModule();
+    expect(auditRequests(['AUDITOR'])).toBe(2);
+  });
+
+  it('ESTUDIANTE y TECNICO no la piden (el backend respondería 403)', () => {
+    expect(auditRequests(['ESTUDIANTE'])).toBe(0);
+    TestBed.resetTestingModule();
+    expect(auditRequests(['TECNICO'])).toBe(0);
+  });
+});
+

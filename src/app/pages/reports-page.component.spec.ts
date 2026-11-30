@@ -6,6 +6,7 @@ import { provideCharts, withDefaultRegisterables } from 'ng2-charts';
 import { ReportsPageComponent } from './reports-page.component';
 import { DataService } from '../services/data.service';
 import { Booking, BookingStatus, CatalogResource } from '../models';
+import { provideAuthRoles } from '../../testing/auth-testing';
 
 const booking = (id: number, status: BookingStatus) => ({ id, status }) as Booking;
 
@@ -18,7 +19,7 @@ describe('ReportsPageComponent', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       imports: [ReportsPageComponent],
-      providers: [provideHttpClient(), provideHttpClientTesting(), provideCharts(withDefaultRegisterables())],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideAuthRoles(), provideCharts(withDefaultRegisterables())],
     });
     data = TestBed.inject(DataService);
     fixture = TestBed.createComponent(ReportsPageComponent);

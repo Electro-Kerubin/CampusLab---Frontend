@@ -6,6 +6,7 @@ import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { AuditPageComponent } from './audit-page.component';
 import { DataService } from '../services/data.service';
 import { AuditEvent, EventType } from '../models';
+import { provideAuthRoles } from '../../testing/auth-testing';
 
 const event = (id: string, tipo: EventType, extra: Partial<AuditEvent> = {}): AuditEvent => ({
   id,
@@ -33,7 +34,7 @@ describe('AuditPageComponent', () => {
       imports: [AuditPageComponent],
       providers: [
         provideHttpClient(),
-        provideHttpClientTesting(),
+        provideHttpClientTesting(), provideAuthRoles(),
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap(query) } } },
       ],
     });

@@ -9,6 +9,7 @@ import {
   fakeAccount,
   provideMsalMock,
 } from '../../testing/msal-testing';
+import { environment } from '../../environments/environment';
 
 describe('AuthService', () => {
   let msal: MsalMock;
@@ -145,10 +146,28 @@ describe('AuthService', () => {
     });
   });
 
-  it('loginWithMicrosoft() inicia el login por redirect pidiendo User.Read', async () => {
+  it('loginWithMicrosoft() inicia el login por redirect pidiendo el scope de la API', async () => {
     const auth = create(createMsalMock([]));
     await auth.loginWithMicrosoft();
-    expect(msal.spies.loginRedirect).toHaveBeenCalledOnceWith({ scopes: ['User.Read'] });
+    expect(msal.spies.loginRedirect).toHaveBeenCalledOnceWith({ scopes: [environment.azure.apiScope] });
+  });
+
+  it('lee los scopes concedidos al pedir el access token', async () => {
+    const mock = createMsalMock([accountWithRoles(['ADMIN'])]);
+    mock.spies.acquireTokenSilent.and.resolveTo({ scopes: [environment.azure.apiScope] });
+    const auth = create(mock);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(auth.scopes()).toEqual([environment.azure.apiScope]);
+  });
+
+  it('si no puede obtener el access token deja los scopes vacíos', async () => {
+    const mock = createMsalMock([accountWithRoles(['ADMIN'])]);
+    mock.spies.acquireTokenSilent.and.rejectWith(new Error('interaction_required'));
+    const auth = create(mock);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(auth.scopes()).toEqual([]);
   });
 
   it('logout() cierra la sesión en Microsoft', async () => {

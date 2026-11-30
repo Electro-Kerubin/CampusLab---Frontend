@@ -2,6 +2,7 @@ import { Component, inject, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
 import { DataService } from '../services/data.service';
+import { SCREEN_ROLES } from '../services/permissions';
 import { AuthService } from '../services/auth.service';
 import {
   LucideAngularModule,
@@ -34,13 +35,15 @@ import {
           <h1 class="text-xl font-bold text-gray-900">Dashboard</h1>
           <p class="text-sm text-gray-500 mt-0.5">Panel de operaciones · actualizado hace 30 seg</p>
         </div>
-        <button
-          (click)="goNewReservation()"
-          class="flex items-center gap-2 bg-[#5cb85c] hover:bg-[#449d44] text-white rounded-lg px-4 py-2 text-sm font-semibold transition-colors shadow-sm"
-        >
-          <lucide-icon [img]="Plus" size="16" />
-          Nueva Reserva
-        </button>
+        @if (canBook()) {
+          <button
+            (click)="goNewReservation()"
+            class="flex items-center gap-2 bg-[#5cb85c] hover:bg-[#449d44] text-white rounded-lg px-4 py-2 text-sm font-semibold transition-colors shadow-sm"
+          >
+            <lucide-icon [img]="Plus" size="16" />
+            Nueva Reserva
+          </button>
+        }
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -234,6 +237,7 @@ export class DashboardPageComponent {
   data = this.dataService;
 
   readonly canSeeDlq = computed(() => this.auth.hasAnyRole('ADMIN', 'TECNICO'));
+  readonly canBook = computed(() => this.auth.hasAnyRole(...SCREEN_ROLES.bookings));
 
   readonly circleCirc = 2 * Math.PI * 36;
   readonly circleOffset = computed(

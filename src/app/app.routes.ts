@@ -1,6 +1,7 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './guards/auth.guard';
 import { guestGuard, landingRedirect } from './guards/landing';
+import { roleGuard } from './guards/role.guard';
 
 export const routes: Routes = [
   {
@@ -22,6 +23,7 @@ export const routes: Routes = [
       },
       {
         path: 'dashboard',
+        canActivate: [roleGuard('dashboard')],
         loadComponent: () =>
           import('./pages/dashboard-page.component').then(
             (m) => m.DashboardPageComponent
@@ -29,6 +31,7 @@ export const routes: Routes = [
       },
       {
         path: 'bookings',
+        canActivate: [roleGuard('bookings')],
         loadComponent: () =>
           import('./pages/bookings-page.component').then(
             (m) => m.BookingsPageComponent
@@ -36,6 +39,7 @@ export const routes: Routes = [
       },
       {
         path: 'catalog',
+        canActivate: [roleGuard('catalog')],
         loadComponent: () =>
           import('./pages/catalog-page.component').then(
             (m) => m.CatalogPageComponent
@@ -43,6 +47,7 @@ export const routes: Routes = [
       },
       {
         path: 'reports',
+        canActivate: [roleGuard('reports')],
         loadComponent: () =>
           import('./pages/reports-page.component').then(
             (m) => m.ReportsPageComponent
@@ -50,6 +55,7 @@ export const routes: Routes = [
       },
       {
         path: 'audit',
+        canActivate: [roleGuard('audit')],
         loadComponent: () =>
           import('./pages/audit-page.component').then(
             (m) => m.AuditPageComponent

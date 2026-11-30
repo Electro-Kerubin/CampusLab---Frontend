@@ -52,6 +52,9 @@ class SimulatedMsal extends PublicClientApplication {
   }
   override async logoutRedirect(): Promise<void> {
   }
+  override async acquireTokenSilent(): Promise<AuthenticationResult> {
+    return { accessToken: 'access-simulado', scopes: [] } as unknown as AuthenticationResult;
+  }
 }
 
 function accountWithRoles(roles: string[]): AccountInfo {
@@ -153,6 +156,27 @@ describe('Al abrir la aplicación', () => {
     it('con otro rol además de AUDITOR el inicio es el dashboard', async () => {
       expect(await open('/', accountWithRoles(['AUDITOR', 'ADMIN']))).toBe('/dashboard');
     });
+  });
+
+  describe('pantallas protegidas por rol (también escribiendo la URL)', () => {
+    const cases: [string, string[], string[]][] = [
+      ['ADMIN', ['/dashboard', '/bookings', '/catalog', '/reports', '/audit'], []],
+      ['TECNICO', ['/dashboard', '/bookings', '/catalog'], ['/reports', '/audit']],
+      ['ESTUDIANTE', ['/dashboard', '/bookings'], ['/catalog', '/reports', '/audit']],
+      ['AUDITOR', ['/dashboard', '/audit'], ['/bookings', '/catalog', '/reports']],
+    ];
+
+    for (const [role, allowed, denied] of cases) {
+      it(`${role} entra solo a sus pantallas`, async () => {
+        const home = role === 'AUDITOR' ? '/audit' : '/dashboard';
+        for (const path of allowed) {
+          expect(await open(path, accountWithRoles([role]))).withContext(path).toBe(path);
+        }
+        for (const path of denied) {
+          expect(await open(path, accountWithRoles([role]))).withContext(path).toBe(home);
+        }
+      });
+    }
   });
 
   describe('con sesión pero sin un rol válido', () => {

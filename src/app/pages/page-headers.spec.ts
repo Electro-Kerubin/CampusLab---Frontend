@@ -10,6 +10,7 @@ import { AuditPageComponent } from './audit-page.component';
 import { BookingsPageComponent } from './bookings-page.component';
 import { CatalogPageComponent } from './catalog-page.component';
 import { ReportsPageComponent } from './reports-page.component';
+import { provideAuthRoles } from '../../testing/auth-testing';
 
 describe('Encabezados de las páginas', () => {
   beforeEach(() => {
@@ -65,7 +66,7 @@ describe('Encabezados de las páginas', () => {
 describe('DataService: stock de equipos al cambiar el estado de una reserva', () => {
   it('después de cambiar el estado recarga el catálogo para que el stock se vea actualizado', () => {
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideAuthRoles()],
     });
     const data = TestBed.inject(DataService);
     const http = TestBed.inject(HttpTestingController);
@@ -83,7 +84,7 @@ describe('DataService: stock de equipos al cambiar el estado de una reserva', ()
 
   it('si el cambio de estado falla (p. ej. sin stock) NO recarga el catálogo', () => {
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideAuthRoles()],
     });
     const data = TestBed.inject(DataService);
     const http = TestBed.inject(HttpTestingController);

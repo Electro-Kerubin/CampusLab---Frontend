@@ -4,8 +4,9 @@ import { AccountInfo, InteractionStatus } from '@azure/msal-browser';
 import { filter } from 'rxjs/operators';
 import { firstValueFrom } from 'rxjs';
 import { AppUser, Role } from '../models';
+import { environment } from '../../environments/environment';
 
-const SCOPES = ['User.Read'];
+const SCOPES = [environment.azure.apiScope];
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -13,6 +14,9 @@ export class AuthService {
   private readonly msalBroadcastService = inject(MsalBroadcastService);
 
   readonly currentUser = signal<AppUser | null>(null);
+
+  /** Scopes concedidos en el access token (claim "scp"), según los informa MSAL. */
+  readonly scopes = signal<string[]>([]);
 
   readonly isAuthenticated = computed(() => {
     const user = this.currentUser();
@@ -74,6 +78,7 @@ export class AuthService {
     if (accounts.length === 0) {
       console.warn('❌ [AuthService] Sin cuentas activas');
       this.currentUser.set(null);
+      this.scopes.set([]);
       return;
     }
 
@@ -140,12 +145,25 @@ export class AuthService {
         '\n   OID:', account.localAccountId
       );
       this.currentUser.set(null);
+      this.scopes.set([]);
       this.msalService.logoutRedirect().subscribe();
       return;
     }
 
     console.log('✅ [AuthService] Usuario con roles válidos:', roles);
     this.currentUser.set(this.mapAccountToUser(account, roles));
+    void this.loadScopes(account);
+  }
+
+  private async loadScopes(account: AccountInfo): Promise<void> {
+    try {
+      const result = await this.msalService.instance.acquireTokenSilent({ scopes: SCOPES, account });
+      this.scopes.set(result?.scopes ?? []);
+    } catch (error) {
+      // Si hace falta interacción (p. ej. falta consentir el scope), la pide MsalInterceptor
+      console.warn('⚠️ [AuthService] No se pudieron leer los scopes:', error);
+      this.scopes.set([]);
+    }
   }
 
   private mapAccountToUser(account: AccountInfo, roles: string[]): AppUser {

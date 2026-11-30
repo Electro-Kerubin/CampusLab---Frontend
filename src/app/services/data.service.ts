@@ -2,6 +2,8 @@ import { Injectable, inject, signal, computed } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, tap, catchError, of } from 'rxjs';
 import { environment } from '../../environments/environment';
+import { AuthService } from './auth.service';
+import { SCREEN_ROLES } from './permissions';
 import {
   Booking,
   Lab,
@@ -29,6 +31,7 @@ import {
 @Injectable({ providedIn: 'root' })
 export class DataService {
   private http = inject(HttpClient);
+  private auth = inject(AuthService);
   private readonly api = environment.apiUrl;
 
   readonly bookings = signal<Booking[]>([]);
@@ -152,6 +155,8 @@ export class DataService {
   readonly supplies = computed(() => this.resources().filter((r) => r.resourceType === 'INSUMO'));
 
   loadAuditEvents(filters?: { tipo?: string; userId?: string; from?: string; to?: string }): void {
+    // El backend responde 403 a los demás roles, así que ni siquiera se pide
+    if (!this.auth.hasAnyRole(...SCREEN_ROLES.audit)) return;
     const qs = new URLSearchParams(
       Object.fromEntries(
         Object.entries(filters ?? {}).filter(([, v]) => !!v)
