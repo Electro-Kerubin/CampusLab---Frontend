@@ -223,14 +223,44 @@ export class DataService {
       .subscribe((data) => this.dlqStatus.set(data));
   }
 
+  /**
+   * Top 10 de recursos (últimos 7 días). ms-report entrega una fila por recurso y DÍA, así que se suman por recurso:
+   * si no, un mismo recurso aparecía varias veces en el ranking.
+   */
   readonly topResourcesView = computed(() => {
     const resourcesById = new Map(this.resources().map((r) => [r.id, r]));
-    return this.resourceUsage()
-      .slice()
-      .sort((a, b) => b.usageCount - a.usageCount)
-      .map((u) => ({
-        name: resourcesById.get(u.resourceId)?.name ?? `Recurso #${u.resourceId}`,
-        usos: u.usageCount,
+    const totals = new Map<number, number>();
+    for (const u of this.resourceUsage()) {
+      totals.set(u.resourceId, (totals.get(u.resourceId) ?? 0) + u.usageCount);
+    }
+    return [...totals.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([resourceId, usos]) => ({
+        name: resourcesById.get(resourceId)?.name ?? `Recurso #${resourceId}`,
+        usos,
+      }));
+  });
+
+  /**
+   * Métricas por hora de TODOS los laboratorios. ms-report entrega una fila por laboratorio y hora: se suman las
+   * reservas y el ciclo es el promedio de las horas que lo tienen (null si ninguna).
+   */
+  readonly hourlyTotals = computed(() => {
+    const byHour = new Map<string, { bookings: number; cycles: number[] }>();
+    for (const m of this.hourlyMetrics()) {
+      const key = new Date(m.bucketHour).toISOString();
+      const acc = byHour.get(key) ?? { bookings: 0, cycles: [] };
+      acc.bookings += m.bookingsCount;
+      if (m.avgCycleMinutes != null) acc.cycles.push(m.avgCycleMinutes);
+      byHour.set(key, acc);
+    }
+    return [...byHour.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([bucketHour, { bookings, cycles }]) => ({
+        bucketHour,
+        bookingsCount: bookings,
+        avgCycleMinutes: cycles.length ? Math.round(cycles.reduce((s, c) => s + c, 0) / cycles.length) : null,
       }));
   });
 

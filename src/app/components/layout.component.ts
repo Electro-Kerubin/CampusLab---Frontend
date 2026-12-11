@@ -12,6 +12,7 @@ import {
   Search,
   FlaskConical,
 } from 'lucide-angular';
+import { normalizeText } from '../shared/text-search';
 
 interface NavItem {
   id: PageId;
@@ -183,8 +184,8 @@ export class LayoutComponent {
   searchQuery = signal('');
   searchFocused = signal(false);
 
-  private readonly norm = (v: string | null | undefined): string =>
-    (v ?? '').toLowerCase().trim();
+  // Sin tildes ni mayúsculas: "quimica" encuentra "Química"
+  private readonly norm = normalizeText;
 
   readonly bookingResults = computed(() => {
     const q = this.norm(this.searchQuery());

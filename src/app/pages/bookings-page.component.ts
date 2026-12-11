@@ -1,9 +1,11 @@
-import { Component, inject, signal, computed, Output, EventEmitter } from '@angular/core';
+import { Component, DestroyRef, inject, signal, computed, Output, EventEmitter } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { DataService } from '../services/data.service';
 import { AuthService } from '../services/auth.service';
+import { ToastService } from '../services/toast.service';
+import { resourceIcon } from '../shared/resource-icons';
 import {
   Booking,
   BookingStatus,
@@ -22,6 +24,37 @@ import {
   ChevronRight,
   X,
 } from 'lucide-angular';
+import { matchesText } from '../shared/text-search';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** YYYY-MM-DD en hora local (toISOString usaría UTC: en Chile, de noche, daría el día siguiente). */
+export function toLocalDate(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** HH:mm en hora local. */
+export function toLocalTime(d: Date): string {
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Fecha y hora de los inputs como instante local. */
+function parseLocal(date: string, time: string): Date {
+  const [y, m, d] = date.split('-').map(Number);
+  const [hh, mm] = time.split(':').map(Number);
+  return new Date(y, m - 1, d, hh, mm);
+}
+
+/** Próxima hora en punto, por una hora. Si eso ya no cae hoy, mañana de 09:00 a 10:00. */
+export function defaultSlot(now: Date): { date: string; start: string; end: string } {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1, 0);
+  const end = new Date(start.getTime() + 60 * 60 * 1000);
+  if (toLocalDate(start) !== toLocalDate(now) || toLocalDate(end) !== toLocalDate(now)) {
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    return { date: toLocalDate(tomorrow), start: '09:00', end: '10:00' };
+  }
+  return { date: toLocalDate(start), start: toLocalTime(start), end: toLocalTime(end) };
+}
 
 @Component({
   selector: 'app-new-reservation-modal',
@@ -62,9 +95,12 @@ import {
                     (mousedown)="selectResource(r)"
                     class="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center justify-between transition-colors"
                   >
-                    <span>
+                    <span class="flex items-center gap-2.5">
+                      <lucide-icon [img]="resourceIcon(r)" size="16" class="text-[#449d44] shrink-0" aria-hidden="true" />
+                      <span>
                       <span class="font-medium text-gray-900">{{ r.name }}</span>
                       <span class="text-[11px] text-gray-400 block">{{ r.labName || ('Lab #' + r.labId) }} · {{ resourceTypeLabel(r.resourceType) }}</span>
+                      </span>
                     </span>
                     <span class="text-[10px] text-gray-400 font-mono">#{{ r.id }}</span>
                   </button>
@@ -82,18 +118,52 @@ import {
               <p class="text-[11px] text-gray-400 mt-1">Busca y selecciona un recurso del catálogo.</p>
             }
           </div>
+          @let errs = fieldErrors();
           <div class="grid grid-cols-3 gap-3">
             <div>
-              <label class="block text-xs font-semibold text-gray-600 mb-1.5">Fecha</label>
-              <input type="date" [(ngModel)]="date" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[#5cb85c] bg-gray-50" />
+              <label for="booking-date" class="block text-xs font-semibold text-gray-600 mb-1.5">Fecha</label>
+              <input
+                id="booking-date"
+                type="date"
+                [(ngModel)]="date"
+                [attr.min]="minDate()"
+                [attr.aria-invalid]="!!errs.date"
+                class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none"
+                [class]="inputClass(errs.date)"
+              />
+              @if (errs.date) {
+                <p class="text-[11px] text-red-600 mt-1" data-error="date">{{ errs.date }}</p>
+              }
             </div>
             <div>
-              <label class="block text-xs font-semibold text-gray-600 mb-1.5">Desde</label>
-              <input type="time" [(ngModel)]="startHour" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[#5cb85c] bg-gray-50" />
+              <label for="booking-start" class="block text-xs font-semibold text-gray-600 mb-1.5">Desde</label>
+              <input
+                id="booking-start"
+                type="time"
+                [(ngModel)]="startHour"
+                [attr.min]="minStart()"
+                [attr.aria-invalid]="!!errs.start"
+                class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none"
+                [class]="inputClass(errs.start)"
+              />
+              @if (errs.start) {
+                <p class="text-[11px] text-red-600 mt-1" data-error="start">{{ errs.start }}</p>
+              }
             </div>
             <div>
-              <label class="block text-xs font-semibold text-gray-600 mb-1.5">Hasta</label>
-              <input type="time" [(ngModel)]="endHour" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[#5cb85c] bg-gray-50" />
+              <label for="booking-end" class="block text-xs font-semibold text-gray-600 mb-1.5">Hasta</label>
+              <input
+                id="booking-end"
+                type="time"
+                [(ngModel)]="endHour"
+                [attr.min]="minEnd()"
+                [attr.aria-invalid]="!!errs.end"
+                class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none"
+                [class]="inputClass(errs.end)"
+              />
+              @if (errs.end) {
+                <p class="text-[11px] text-red-600 mt-1" data-error="end">{{ errs.end }}</p>
+              }
             </div>
           </div>
           <div>
@@ -119,8 +189,10 @@ import {
 })
 export class NewReservationModalComponent {
   private dataService = inject(DataService);
+  private toast = inject(ToastService);
 
   readonly X = X;
+  readonly resourceIcon = resourceIcon;
   @Output() close = new EventEmitter<void>();
   @Output() saved = new EventEmitter<CreateBookingRequest>();
 
@@ -128,9 +200,16 @@ export class NewReservationModalComponent {
   selectedResource = signal<CatalogResource | null>(null);
   showResourceList = signal(false);
 
-  date = new Date().toISOString().slice(0, 10);
-  startHour = '09:00';
-  endHour = '11:00';
+  /**
+   * Hora actual que usa la validación. Se refresca cada 30 s: si el usuario deja el formulario abierto y la hora
+   * elegida queda en el pasado, los campos se marcan en rojo sin tener que tocarlos. Al enviar se vuelve a leer.
+   */
+  now = signal(new Date());
+
+  // Por defecto: la próxima hora en punto, por una hora (fechas en hora LOCAL, no en UTC)
+  date = '';
+  startHour = '';
+  endHour = '';
   purpose = '';
 
   submitting = signal(false);
@@ -138,18 +217,61 @@ export class NewReservationModalComponent {
 
   constructor() {
     this.dataService.loadResources();
+    const slot = defaultSlot(this.now());
+    this.date = slot.date;
+    this.startHour = slot.start;
+    this.endHour = slot.end;
+
+    const timer = setInterval(() => this.now.set(new Date()), 30_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+  }
+
+  /** Hoy (hora local): no se puede elegir un día anterior. */
+  minDate(): string {
+    return toLocalDate(this.now());
+  }
+
+  /** Si la reserva es hoy, la hora de inicio no puede ser anterior a la actual. */
+  minStart(): string | null {
+    return this.date === this.minDate() ? toLocalTime(this.now()) : null;
+  }
+
+  /** El término debe ser posterior al inicio (y, si es hoy, a la hora actual). */
+  minEnd(): string | null {
+    const candidates = [this.startHour, this.minStart()].filter((v): v is string => !!v);
+    return candidates.length ? candidates.sort().at(-1)! : null;
+  }
+
+  /** Errores por campo. Se recalculan con la hora actual, por eso reaccionan al paso del tiempo. */
+  fieldErrors(): { date: string | null; start: string | null; end: string | null } {
+    const errors = { date: null as string | null, start: null as string | null, end: null as string | null };
+    const now = this.now();
+    if (this.date && this.date < toLocalDate(now)) {
+      errors.date = 'La fecha no puede ser anterior a hoy.';
+      return errors;
+    }
+    const start = this.date && this.startHour ? parseLocal(this.date, this.startHour) : null;
+    const end = this.date && this.endHour ? parseLocal(this.date, this.endHour) : null;
+    if (start && start < now) {
+      errors.start = 'La hora de inicio no puede ser inferior a la hora actual.';
+    }
+    if (start && end && end <= start) {
+      errors.end = 'La hora de término debe ser posterior a la hora de inicio.';
+    } else if (end && end < now) {
+      errors.end = 'La hora de término no puede ser inferior a la hora actual.';
+    }
+    return errors;
+  }
+
+  inputClass(error: string | null): string {
+    return error
+      ? 'border-red-500 bg-red-50 text-red-700 focus:border-red-500'
+      : 'border-gray-200 bg-gray-50 focus:border-[#5cb85c]';
   }
 
   filteredResources(): CatalogResource[] {
-    const term = this.resourceSearch.trim().toLowerCase();
     const list = this.dataService.resources();
-    const matches = term
-      ? list.filter(
-          (r) =>
-            r.name.toLowerCase().includes(term) ||
-            (r.labName ?? '').toLowerCase().includes(term)
-        )
-      : list;
+    const matches = list.filter((r) => matchesText(this.resourceSearch, r.name, r.labName));
     return matches.slice(0, 20);
   }
 
@@ -181,9 +303,15 @@ export class NewReservationModalComponent {
 
   submit(): void {
     this.error.set(null);
+    // Caso borde: el formulario pudo quedar abierto un rato. Se valida con la hora de ESTE momento.
+    this.now.set(new Date());
 
-    if (this.endHour <= this.startHour) {
-      this.error.set('La hora de término debe ser posterior a la hora de inicio.');
+    const errs = this.fieldErrors();
+    const first = errs.date ?? errs.start ?? errs.end;
+    if (first) {
+      this.error.set(first);
+      const inPast = !!errs.date || errs.start?.includes('hora actual') || errs.end?.includes('hora actual');
+      this.toast.error(inPast ? 'La fecha y hora no pueden ser inferiores a la hora actual.' : first);
       return;
     }
 
@@ -374,6 +502,7 @@ export class NewReservationModalComponent {
 })
 export class BookingsPageComponent {
   private dataService = inject(DataService);
+  private toast = inject(ToastService);
   auth = inject(AuthService);
   readonly Plus = Plus;
   readonly Search = Search;
@@ -420,14 +549,16 @@ export class BookingsPageComponent {
   });
 
   filtered = computed<Booking[]>(() => {
-    const term = this.search().toLowerCase();
+    const term = this.search().trim();
+    // "1" o "#1" busca la reserva con ese ID exacto (antes "1" también traía la 10, la 21, el recurso 101, alumno1@…)
+    const idMatch = /^#?(\d+)$/.exec(term);
+    const id = idMatch ? Number(idMatch[1]) : null;
     const status = this.filterStatus();
     return this.dataService.bookings().filter((b) => {
       const matchSearch =
-        (b.resourceNombre ?? '').toLowerCase().includes(term) ||
-        b.studentEmail.toLowerCase().includes(term) ||
-        String(b.id).includes(term) ||
-        String(b.resourceId).includes(term);
+        id !== null
+          ? b.id === id
+          : matchesText(term, b.resourceNombre, b.studentEmail);
       const matchStatus = status === 'ALL' || b.status === status;
       return matchSearch && matchStatus;
     });
@@ -447,8 +578,13 @@ export class BookingsPageComponent {
       next: () => {
         this.showModal.set(false);
         this.dataService.refreshBookings();
+        this.toast.success('Reserva solicitada.');
       },
-      error: (err) => console.error('Error al crear reserva:', err),
+      error: (err) => {
+        // El modal queda abierto para corregir; antes el error solo llegaba a la consola
+        console.error('Error al crear reserva:', err);
+        this.toast.error(`No se pudo crear la reserva: ${err?.error?.message || 'intenta de nuevo.'}`);
+      },
     });
   }
 

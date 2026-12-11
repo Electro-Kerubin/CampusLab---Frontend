@@ -341,6 +341,35 @@ describe('DataService', () => {
       ]);
     });
 
+    it('topResourcesView(): suma las filas diarias de un mismo recurso y deja solo el top 10', () => {
+      service.resources.set([resource(101, { name: 'Impresora 3D' })]);
+      const day = (resourceId: number, usageCount: number, d: string) =>
+        ({ resourceId, periodStart: d, periodEnd: d, usageCount, totalDurationMinutes: null });
+      service.resourceUsage.set([
+        day(101, 3, '2026-12-08'),
+        day(101, 6, '2026-12-09'),
+        day(5, 8, '2026-12-09'),
+        ...Array.from({ length: 12 }, (_, i) => day(200 + i, 1, '2026-12-09')),
+      ]);
+      const top = service.topResourcesView();
+      expect(top.length).toBe(10);
+      expect(top[0]).toEqual({ name: 'Impresora 3D', usos: 9 });
+      expect(top[1]).toEqual({ name: 'Recurso #5', usos: 8 });
+      expect(top.filter((r) => r.name === 'Impresora 3D').length).toBe(1);
+    });
+
+    it('hourlyTotals(): suma los laboratorios de una misma hora y promedia el ciclo', () => {
+      service.hourlyMetrics.set([
+        { labId: 2, bucketHour: '2026-12-10T15:00:00Z', bookingsCount: 1, avgCycleMinutes: null },
+        { labId: 1, bucketHour: '2026-12-10T14:00:00Z', bookingsCount: 2, avgCycleMinutes: 100 },
+        { labId: 2, bucketHour: '2026-12-10T14:00:00Z', bookingsCount: 3, avgCycleMinutes: 50 },
+      ]);
+      expect(service.hourlyTotals()).toEqual([
+        { bucketHour: '2026-12-10T14:00:00.000Z', bookingsCount: 5, avgCycleMinutes: 75 },
+        { bucketHour: '2026-12-10T15:00:00.000Z', bookingsCount: 1, avgCycleMinutes: null },
+      ]);
+    });
+
     it('workflowSteps(): el estado activo es el que más reservas tiene ahora; CANCELADA no aparece', () => {
       service.bookings.set([
         booking(1, 'SOLICITADA'),

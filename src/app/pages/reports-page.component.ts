@@ -1,12 +1,15 @@
-import { Component, inject, computed } from '@angular/core';
+import { Component, ElementRef, inject, computed, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { DataService } from '../services/data.service';
+import { ToastService } from '../services/toast.service';
+import { buildReportPdf } from '../services/report-pdf';
 import {
   LucideAngularModule,
   Clock,
   TrendingUp,
   Activity,
   Download,
+  LoaderCircle,
 } from 'lucide-angular';
 import { BaseChartDirective } from 'ng2-charts';
 import { ChartConfiguration, ChartOptions, ChartType } from 'chart.js';
@@ -21,8 +24,14 @@ import { ChartConfiguration, ChartOptions, ChartType } from 'chart.js';
         <div>
           <h1 class="text-xl font-bold text-gray-900">Reportería & Analítica</h1>
         </div>
-        <button class="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600 hover:bg-gray-50 transition-colors bg-white">
-          <lucide-icon [img]="Download" size="14" /> Exportar
+        <button
+          type="button"
+          (click)="exportPdf()"
+          [disabled]="exporting()"
+          class="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-600 hover:bg-gray-50 transition-colors bg-white disabled:opacity-60 disabled:cursor-wait"
+        >
+          <lucide-icon [img]="exporting() ? LoaderCircle : Download" size="14" [class]="exporting() ? 'animate-spin' : ''" />
+          {{ exporting() ? 'Generando PDF…' : 'Exportar PDF' }}
         </button>
       </div>
 
@@ -47,7 +56,7 @@ import { ChartConfiguration, ChartOptions, ChartType } from 'chart.js';
             <div class="h-[200px] flex items-center justify-center text-xs text-gray-400">Sin datos en las últimas 24h</div>
           } @else {
             <div style="height: 200px;">
-              <canvas baseChart [data]="reservasChartData()" [options]="reservasChartOptions" [type]="lineChartType"></canvas>
+              <canvas baseChart data-pdf-title="Reservas por hora (últimas 24h)" [data]="reservasChartData()" [options]="reservasChartOptions" [type]="lineChartType"></canvas>
             </div>
           }
         </div>
@@ -61,7 +70,7 @@ import { ChartConfiguration, ChartOptions, ChartType } from 'chart.js';
             <div class="h-[200px] flex items-center justify-center text-xs text-gray-400">Sin datos en las últimas 24h</div>
           } @else {
             <div style="height: 200px;">
-              <canvas baseChart [data]="cicloChartData()" [options]="cicloChartOptions" [type]="barChartType"></canvas>
+              <canvas baseChart data-pdf-title="Tiempo de ciclo (minutos, por hora)" data-pdf-subtitle="SOLICITADA → DEVUELTA" [data]="cicloChartData()" [options]="cicloChartOptions" [type]="barChartType"></canvas>
             </div>
           }
         </div>
@@ -101,7 +110,7 @@ import { ChartConfiguration, ChartOptions, ChartType } from 'chart.js';
             <p class="text-xs text-gray-400">Sin reservas cargadas todavía</p>
           } @else {
             <div style="height: 160px;">
-              <canvas baseChart [data]="estadosChartData()" [options]="estadosChartOptions" [type]="doughnutChartType"></canvas>
+              <canvas baseChart data-pdf-title="Distribución de estados (gráfico)" [data]="estadosChartData()" [options]="estadosChartOptions" [type]="doughnutChartType"></canvas>
             </div>
             <div class="space-y-1.5 mt-2">
               @for (e of data.statusDistribution(); track e.name) {
@@ -124,8 +133,12 @@ import { ChartConfiguration, ChartOptions, ChartType } from 'chart.js';
 })
 export class ReportsPageComponent {
   private dataService = inject(DataService);
+  private toast = inject(ToastService);
+  private host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly Clock = Clock;
+  readonly LoaderCircle = LoaderCircle;
+  exporting = signal(false);
   readonly TrendingUp = TrendingUp;
   readonly Activity = Activity;
   readonly Download = Download;
@@ -161,7 +174,7 @@ export class ReportsPageComponent {
   }
 
   reservasChartData = computed<ChartConfiguration['data']>(() => {
-    const sorted = [...this.dataService.hourlyMetrics()].sort((a, b) => a.bucketHour.localeCompare(b.bucketHour));
+    const sorted = this.dataService.hourlyTotals();
     return {
       labels: sorted.map((d) => new Date(d.bucketHour).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })),
       datasets: [
@@ -193,7 +206,7 @@ export class ReportsPageComponent {
   };
 
   cicloChartData = computed<ChartConfiguration['data']>(() => {
-    const sorted = [...this.dataService.hourlyMetrics()].sort((a, b) => a.bucketHour.localeCompare(b.bucketHour));
+    const sorted = this.dataService.hourlyTotals();
     return {
       labels: sorted.map((d) => new Date(d.bucketHour).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })),
       datasets: [
@@ -247,6 +260,52 @@ export class ReportsPageComponent {
       tooltip: { bodyFont: { size: 11 } },
     },
   };
+
+  /**
+   * Exporta a PDF los KPIs y todos los gráficos de la página. Los gráficos de Chart.js se copian como imagen desde su
+   * canvas (marcados con data-pdf-title); el ranking y la distribución se dibujan en el PDF. jsPDF se carga recién aquí.
+   */
+  async exportPdf(): Promise<void> {
+    if (this.exporting()) return;
+    this.exporting.set(true);
+    try {
+      const { jsPDF } = await import('jspdf');
+      const canvases = Array.from(this.host.nativeElement.querySelectorAll<HTMLCanvasElement>('canvas[data-pdf-title]'));
+      const doc = buildReportPdf(jsPDF, {
+        generatedAt: new Date(),
+        kpis: this.kpis().map((k) => ({ label: k.label, value: k.value })),
+        charts: canvases
+          .filter((c) => c.width > 0 && c.height > 0)
+          .map((c) => ({
+            title: c.dataset['pdfTitle']!,
+            subtitle: c.dataset['pdfSubtitle'],
+            image: c.toDataURL('image/png'),
+            aspect: c.width / c.height,
+          })),
+        topResources: this.dataService.topResourcesView(),
+        statusDistribution: this.dataService
+          .statusDistribution()
+          .map((e) => ({ label: this.statusLabel(e.name), value: e.value, color: e.color })),
+      });
+      // AAAAMMDDHHmm en hora local
+      const now = new Date();
+      const stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes()]
+        .map((n) => String(n).padStart(2, '0'))
+        .join('');
+      this.download(doc, `reporte-campuslab-${stamp}.pdf`);
+      this.toast.success('Reporte PDF generado.');
+    } catch (err) {
+      console.error('Error al generar el PDF:', err);
+      this.toast.error('No se pudo generar el PDF.');
+    } finally {
+      this.exporting.set(false);
+    }
+  }
+
+  /** Descarga el archivo (separado para poder simularlo en las pruebas). */
+  download(doc: { save(filename: string): unknown }, filename: string): void {
+    doc.save(filename);
+  }
 
   topResourceColor(i: number): string {
     return `hsl(${132 - i * 12}, 55%, ${55 - i * 3}%)`;

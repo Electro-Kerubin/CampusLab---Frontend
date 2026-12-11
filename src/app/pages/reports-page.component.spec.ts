@@ -7,6 +7,8 @@ import { ReportsPageComponent } from './reports-page.component';
 import { DataService } from '../services/data.service';
 import { Booking, BookingStatus, CatalogResource } from '../models';
 import { provideAuthRoles } from '../../testing/auth-testing';
+import { ToastService } from '../services/toast.service';
+import { jsPDF } from 'jspdf';
 
 const booking = (id: number, status: BookingStatus) => ({ id, status }) as Booking;
 
@@ -88,6 +90,38 @@ describe('ReportsPageComponent', () => {
     const chart = fixture.componentInstance.estadosChartData();
     expect(chart.labels).toEqual(['En Preparación', 'Cancelada']);
     expect(chart.datasets[0].data).toEqual([2, 1]);
+  });
+
+  describe('exportar a PDF', () => {
+    it('descarga un PDF con los gráficos de la página y avisa con un toast', async () => {
+      const save = spyOn(fixture.componentInstance, 'download');
+      const addImage = spyOn(jsPDF.API as unknown as { addImage: () => unknown }, 'addImage').and.callThrough();
+      data.hourlyMetrics.set([{ labId: 1, bucketHour: '2026-11-23T09:00:00', bookingsCount: 5, avgCycleMinutes: 45 }]);
+      data.bookings.set([booking(1, 'APROBADA'), booking(2, 'CANCELADA')]);
+      fixture.detectChanges();
+
+      const button = Array.from(root().querySelectorAll('button')).find((b) => b.textContent?.includes('Exportar PDF'))!;
+      const run = spyOn(fixture.componentInstance, 'exportPdf').and.callThrough();
+      button.click();
+      expect(fixture.componentInstance.exporting()).toBeTrue();
+      await run.calls.mostRecent().returnValue; // jsPDF se carga bajo demanda
+
+      expect(save).toHaveBeenCalledOnceWith(jasmine.any(Object), jasmine.stringMatching(/^reporte-campuslab-\d{12}\.pdf$/));
+      // 3 canvas: reservas por hora, tiempo de ciclo y distribución de estados
+      expect(addImage).toHaveBeenCalledTimes(3);
+      expect(TestBed.inject(ToastService).toasts().map((t) => t.message)).toEqual(['Reporte PDF generado.']);
+      expect(fixture.componentInstance.exporting()).toBeFalse();
+    });
+
+    it('si falla muestra un toast de error y reactiva el botón', async () => {
+      spyOn(console, 'error');
+      spyOn(fixture.componentInstance, 'download').and.throwError('disco lleno');
+      await fixture.componentInstance.exportPdf();
+      expect(TestBed.inject(ToastService).toasts()[0]).toEqual(
+        jasmine.objectContaining({ type: 'error', message: 'No se pudo generar el PDF.' })
+      );
+      expect(fixture.componentInstance.exporting()).toBeFalse();
+    });
   });
 
   it('statusLabel devuelve el código tal cual si no lo conoce', () => {

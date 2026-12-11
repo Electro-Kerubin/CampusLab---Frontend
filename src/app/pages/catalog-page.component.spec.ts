@@ -7,6 +7,7 @@ import { of, throwError } from 'rxjs';
 import { CatalogPageComponent } from './catalog-page.component';
 import { DataService } from '../services/data.service';
 import { AuthService } from '../services/auth.service';
+import { ToastService } from '../services/toast.service';
 import { CatalogResource, Lab, Role } from '../models';
 
 const lab = (id: number, name: string, location: string | null = null): Lab =>
@@ -88,6 +89,34 @@ describe('CatalogPageComponent', () => {
 
     goToTab('supplies');
     expect(comp.searchPlaceholder()).toBe('Buscar insumos...');
+  });
+
+  it('el buscador ignora tildes y mayúsculas (quimica encuentra Química)', () => {
+    create(['ADMIN']);
+    data.labs.set([
+      lab(1, 'Laboratorio de Química Analítica'),
+      lab(2, 'Laboratorio de Física'),
+      lab(3, 'LABORATORIO DE QUIMICA ORGANICA'),
+    ]);
+    comp.search.set('quimica');
+    expect(comp.filteredLabs().map((l) => l.id)).toEqual([1, 3]);
+    comp.search.set('FÍSICA');
+    expect(comp.filteredLabs().map((l) => l.id)).toEqual([2]);
+    comp.search.set('computo');
+    data.labs.set([lab(4, 'Sala Cómputo C1')]);
+    expect(comp.filteredLabs().map((l) => l.id)).toEqual([4]);
+  });
+
+  it('en equipos e insumos también busca por laboratorio, sin tildes', () => {
+    create(['ADMIN']);
+    data.resources.set([
+      res(20, { name: 'Balanza analítica', labName: 'Laboratorio de Química' }),
+      res(21, { name: 'Osciloscopio', labName: 'Laboratorio de Electrónica' }),
+    ]);
+    comp.search.set('quimica');
+    expect(comp.filteredEquipment().map((r) => r.id)).toEqual([20]);
+    comp.search.set('analitica');
+    expect(comp.filteredEquipment().map((r) => r.id)).toEqual([20]);
   });
 
   it('marca "Stock bajo" los insumos en o bajo su umbral de reposición', () => {
@@ -189,6 +218,7 @@ describe('CatalogPageComponent', () => {
   });
 
   describe('guardar desde los modales', () => {
+    const toasts = () => TestBed.inject(ToastService).toasts();
     beforeEach(() => {
       create(['ADMIN']);
       spyOn(console, 'error');
@@ -200,14 +230,28 @@ describe('CatalogPageComponent', () => {
       comp.onLabSaved({ name: 'Nuevo', capacity: 5 });
       expect(data.createLab).toHaveBeenCalledWith({ name: 'Nuevo', capacity: 5 });
       expect(comp.showLabModal()).toBeFalse();
+      expect(toasts()).toEqual([jasmine.objectContaining({ type: 'success', message: 'Laboratorio «Nuevo» creado correctamente.' })]);
     });
 
-    it('error al crear laboratorio: deja el modal abierto y explica el motivo', () => {
+    it('error al crear laboratorio: deja el modal abierto y explica el motivo (también en un toast)', () => {
       spyOn(data, 'createLab').and.returnValue(throwError(() => ({ status: 403 })));
       comp.showLabModal.set(true);
       comp.onLabSaved({ name: 'Nuevo', capacity: 5 });
       expect(comp.showLabModal()).toBeTrue();
       expect(comp.actionError()).toContain('No se pudo crear el laboratorio');
+      expect(toasts()[0].type).toBe('error');
+    });
+
+    it('equipo creado: toast de éxito con su nombre', () => {
+      spyOn(data, 'createResource').and.returnValue(of({ name: 'Microscopio Zeiss' } as CatalogResource));
+      comp.onResourceSaved({ labId: 1, categoryId: 1, name: 'Microscopio Zeiss', resourceType: 'EQUIPO' });
+      expect(toasts().map((t) => t.message)).toEqual(['Equipo «Microscopio Zeiss» creado correctamente.']);
+    });
+
+    it('insumo creado: toast de éxito con su nombre', () => {
+      spyOn(data, 'createResource').and.returnValue(of({ name: 'Guantes' } as CatalogResource));
+      comp.onResourceSaved({ labId: 1, categoryId: 1, name: 'Guantes', resourceType: 'INSUMO', unitOfMeasure: 'caja' });
+      expect(toasts().map((t) => t.message)).toEqual(['Insumo «Guantes» creado correctamente.']);
     });
 
     it('recurso creado: cierra el modal; con error muestra el mensaje del backend', () => {
@@ -222,6 +266,7 @@ describe('CatalogPageComponent', () => {
       comp.onResourceSaved(payload);
       expect(comp.showResourceModal()).toBeTrue();
       expect(comp.actionError()).toBe("Los INSUMOS requieren 'unitOfMeasure'");
+      expect(toasts().at(-1)).toEqual(jasmine.objectContaining({ type: 'error', message: "Los INSUMOS requieren 'unitOfMeasure'" }));
     });
   });
 });

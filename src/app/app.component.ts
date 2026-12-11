@@ -2,12 +2,13 @@ import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { Router, RouterOutlet } from '@angular/router';
 import { MsalService } from '@azure/msal-angular';
 import { Subject, takeUntil } from 'rxjs';
+import { ToastContainerComponent } from './components/toast-container.component';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [RouterOutlet],
-  template: '<router-outlet />',
+  imports: [RouterOutlet, ToastContainerComponent],
+  template: '<router-outlet /><app-toast-container />',
 })
 export class AppComponent implements OnInit, OnDestroy {
   private readonly msalService = inject(MsalService);

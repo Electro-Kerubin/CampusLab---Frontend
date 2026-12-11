@@ -4,6 +4,8 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { DataService } from '../services/data.service';
 import { AuthService } from '../services/auth.service';
+import { ToastService } from '../services/toast.service';
+import { labIcon, resourceIcon } from '../shared/resource-icons';
 import {
   CatalogTab,
   ResourceType,
@@ -23,6 +25,7 @@ import {
   Package,
   X,
 } from 'lucide-angular';
+import { matchesText } from '../shared/text-search';
 
 const TAB_RESOURCE_TYPE: Record<Exclude<CatalogTab, 'labs'>, ResourceType> = {
   equipment: 'EQUIPO',
@@ -313,9 +316,14 @@ export class NewResourceModalComponent {
           @for (lab of filteredLabs(); track lab.id) {
             <div class="bg-white border border-gray-200 rounded-xl p-6 shadow-sm hover:shadow-md transition-shadow">
               <div class="flex items-start justify-between mb-3">
-                <div>
-                  <span class="text-xs font-mono text-gray-400">#{{ lab.id }}</span>
-                  <h3 class="font-semibold text-gray-900 text-sm mt-0.5">{{ lab.name }}</h3>
+                <div class="flex items-start gap-3">
+                  <div class="w-10 h-10 shrink-0 rounded-lg bg-[#5cb85c]/10 text-[#449d44] flex items-center justify-center" aria-hidden="true">
+                    <lucide-icon [img]="labIcon(lab)" size="20" />
+                  </div>
+                  <div>
+                    <span class="text-xs font-mono text-gray-400">#{{ lab.id }}</span>
+                    <h3 class="font-semibold text-gray-900 text-sm mt-0.5">{{ lab.name }}</h3>
+                  </div>
                 </div>
                 <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-gray-100 text-gray-600">
                   {{ resourceCountForLab(lab.id) }} recursos
@@ -349,7 +357,12 @@ export class NewResourceModalComponent {
                 @for (eq of filteredEquipment(); track eq.id) {
                   <tr class="hover:bg-gray-50 transition-colors">
                     <td class="px-4 py-3 font-mono text-xs text-gray-400">#{{ eq.id }}</td>
-                    <td class="px-4 py-3 font-medium text-gray-900">{{ eq.name }}</td>
+                    <td class="px-4 py-3 font-medium text-gray-900">
+                      <span class="flex items-center gap-2">
+                        <lucide-icon [img]="resourceIcon(eq)" size="16" class="text-[#449d44] shrink-0" aria-hidden="true" />
+                        {{ eq.name }}
+                      </span>
+                    </td>
                     <td class="px-4 py-3 hidden md:table-cell text-xs text-gray-500">{{ eq.labName || ('Lab #' + eq.labId) }}</td>
                     <td class="px-4 py-3">
                       <div class="flex items-center gap-2">
@@ -399,7 +412,12 @@ export class NewResourceModalComponent {
                 @for (sup of filteredSupplies(); track sup.id) {
                   <tr class="hover:bg-gray-50 transition-colors" [class]="isLowStock(sup) ? 'bg-red-50/40' : ''">
                     <td class="px-4 py-3 font-mono text-xs text-gray-400">#{{ sup.id }}</td>
-                    <td class="px-4 py-3 font-medium text-gray-900">{{ sup.name }}</td>
+                    <td class="px-4 py-3 font-medium text-gray-900">
+                      <span class="flex items-center gap-2">
+                        <lucide-icon [img]="resourceIcon(sup)" size="16" class="text-[#449d44] shrink-0" aria-hidden="true" />
+                        {{ sup.name }}
+                      </span>
+                    </td>
                     <td class="px-4 py-3 hidden md:table-cell text-xs text-gray-500">{{ sup.labName || ('Lab #' + sup.labId) }}</td>
                     <td class="px-4 py-3">
                       <span class="font-bold text-sm" [class]="isLowStock(sup) ? 'text-red-600' : 'text-gray-900'">{{ sup.quantityAvailable ?? 0 }}</span>
@@ -435,8 +453,11 @@ export class NewResourceModalComponent {
 })
 export class CatalogPageComponent {
   private dataService = inject(DataService);
+  private toast = inject(ToastService);
   auth = inject(AuthService);
 
+  readonly labIcon = labIcon;
+  readonly resourceIcon = resourceIcon;
   readonly Plus = Plus;
   readonly Search = Search;
   readonly Edit2 = Edit2;
@@ -475,20 +496,18 @@ export class CatalogPageComponent {
   });
 
   filteredLabs = computed(() => {
-    const term = this.search().toLowerCase();
-    return this.dataService.labs().filter(
-      (l) => l.name.toLowerCase().includes(term) || (l.location ?? '').toLowerCase().includes(term)
-    );
+    const term = this.search();
+    return this.dataService.labs().filter((l) => matchesText(term, l.name, l.location));
   });
 
   filteredEquipment = computed(() => {
-    const term = this.search().toLowerCase();
-    return this.dataService.equipment().filter((e) => e.name.toLowerCase().includes(term));
+    const term = this.search();
+    return this.dataService.equipment().filter((e) => matchesText(term, e.name, e.labName));
   });
 
   filteredSupplies = computed(() => {
-    const term = this.search().toLowerCase();
-    return this.dataService.supplies().filter((s) => s.name.toLowerCase().includes(term));
+    const term = this.search();
+    return this.dataService.supplies().filter((s) => matchesText(term, s.name, s.labName));
   });
 
   resourceCountForLab(labId: number): number {
@@ -522,10 +541,15 @@ export class CatalogPageComponent {
 
   onLabSaved(payload: LabRequest): void {
     this.dataService.createLab(payload).subscribe({
-      next: () => this.showLabModal.set(false),
+      next: (lab) => {
+        this.showLabModal.set(false);
+        this.toast.success(`Laboratorio «${lab?.name ?? payload.name}» creado correctamente.`);
+      },
       error: (err) => {
         console.error('Error al crear laboratorio:', err);
-        this.actionError.set(err?.error?.message || 'No se pudo crear el laboratorio (¿tu rol tiene permiso de ADMIN?).');
+        const msg = err?.error?.message || 'No se pudo crear el laboratorio (¿tu rol tiene permiso de ADMIN?).';
+        this.actionError.set(msg);
+        this.toast.error(msg);
       },
     });
   }
@@ -535,11 +559,17 @@ export class CatalogPageComponent {
   }
 
   onResourceSaved(payload: CreateResourceRequest): void {
+    const kind = payload.resourceType === 'INSUMO' ? 'Insumo' : 'Equipo';
     this.dataService.createResource(payload).subscribe({
-      next: () => this.showResourceModal.set(false),
+      next: (resource) => {
+        this.showResourceModal.set(false);
+        this.toast.success(`${kind} «${resource?.name ?? payload.name}» creado correctamente.`);
+      },
       error: (err) => {
         console.error('Error al crear recurso:', err);
-        this.actionError.set(err?.error?.message || 'No se pudo crear el recurso (¿tu rol tiene permiso de ADMIN?).');
+        const msg = err?.error?.message || `No se pudo crear el ${kind.toLowerCase()} (¿tu rol tiene permiso de ADMIN?).`;
+        this.actionError.set(msg);
+        this.toast.error(msg);
       },
     });
   }

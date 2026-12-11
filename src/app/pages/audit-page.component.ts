@@ -15,6 +15,7 @@ import {
   RotateCcw,
   XCircle,
 } from 'lucide-angular';
+import { matchesText } from '../shared/text-search';
 
 interface EventCfg {
   icon: typeof Clock;
@@ -270,13 +271,10 @@ export class AuditPageComponent {
   }
 
   filtered = computed(() => {
-    const term = this.search().toLowerCase();
+    const term = this.search();
     const type = this.filterType();
     return this.dataService.auditEvents().filter((e) => {
-      const matchSearch =
-        e.reservaId.toLowerCase().includes(term) ||
-        e.usuario.toLowerCase().includes(term) ||
-        e.lab.toLowerCase().includes(term);
+      const matchSearch = matchesText(term, e.reservaId, e.usuario, e.lab);
       const matchType = type === 'ALL' || e.tipo === type;
       return matchSearch && matchType;
     });
