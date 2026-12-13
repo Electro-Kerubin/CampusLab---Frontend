@@ -68,6 +68,21 @@ describe('LayoutComponent', () => {
     ]);
   });
 
+  it('en celular, el botón de menú abre las secciones y elegir una lo cierra', () => {
+    const boton = root().querySelector<HTMLButtonElement>('[data-menu]')!;
+    const nav = root().querySelector('nav')!;
+    expect(nav.classList).toContain('hidden');
+
+    boton.click();
+    fixture.detectChanges();
+    expect(nav.classList).not.toContain('hidden');
+    expect(boton.getAttribute('aria-expanded')).toBe('true');
+
+    nav.querySelector('a')!.click();
+    fixture.detectChanges();
+    expect(nav.classList).toContain('hidden');
+  });
+
   it('muestra el usuario de la sesión: iniciales, nombre y rol', () => {
     expect(text()).toContain('CV');
     expect(text()).toContain('Carmen Vidal');

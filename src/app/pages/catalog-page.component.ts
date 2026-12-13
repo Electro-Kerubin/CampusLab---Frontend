@@ -303,14 +303,14 @@ export class NewResourceModalComponent {
         <div class="mb-4 text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{{ actionError() }}</div>
       }
 
-      <div class="flex gap-1 bg-gray-100 rounded-lg p-1 mb-5 w-fit">
+      <div class="flex gap-1 bg-gray-100 rounded-lg p-1 mb-5 w-fit max-w-full overflow-x-auto">
         @for (t of tabs(); track t.id) {
           <button
             (click)="tab.set(t.id)"
-            class="flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-all"
+            class="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-2 whitespace-nowrap rounded-md text-sm font-medium transition-all"
             [class]="tab() === t.id ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'"
           >
-            <lucide-icon [img]="t.icon" size="14" />
+            <lucide-icon [img]="t.icon" size="14" class="hidden sm:inline-flex" />
             {{ t.label }}
             <span class="text-xs px-1.5 py-0.5 rounded-full font-semibold"
                   [class]="tab() === t.id ? 'bg-[#5cb85c] text-white' : 'bg-gray-200 text-gray-500'">

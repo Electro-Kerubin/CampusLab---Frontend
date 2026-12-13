@@ -8,6 +8,8 @@ import {
   LucideAngularModule,
   ChevronDown,
   FlaskConical,
+  Menu,
+  X,
 } from 'lucide-angular';
 
 interface NavItem {
@@ -29,6 +31,18 @@ interface NavItem {
   template: `
     <div class="h-screen flex flex-col bg-[#f4f5f7]">
       <header class="bg-[#1a1d2e] flex items-center px-4 h-14 gap-4 shrink-0 z-20 shadow-lg">
+        <!-- En celular las secciones se abren desde este botón -->
+        <button
+          type="button"
+          data-menu
+          class="md:hidden -mx-2 p-2 rounded-md text-gray-300 hover:bg-[#2d3045]"
+          [attr.aria-label]="navOpen ? 'Cerrar menú' : 'Abrir menú'"
+          [attr.aria-expanded]="navOpen"
+          (click)="navOpen = !navOpen"
+        >
+          <lucide-icon [img]="navOpen ? X : Menu" size="20" />
+        </button>
+
         <a routerLink="/dashboard" class="flex items-center gap-2 text-white font-bold text-lg select-none cursor-pointer">
           <div class="w-8 h-8 rounded-md bg-[#5cb85c] flex items-center justify-center">
             <lucide-icon [img]="FlaskConical" size="18" class="text-white" />
@@ -72,13 +86,14 @@ interface NavItem {
         </div>
       </header>
 
-      <nav class="bg-[#212330] border-b border-[#2d3045] shrink-0 z-10">
-        <div class="flex items-stretch px-2 sm:px-4 h-11 gap-1 overflow-x-auto">
+      <nav class="bg-[#212330] border-b border-[#2d3045] shrink-0 z-10 md:block" [class.hidden]="!navOpen">
+        <div class="flex flex-col md:flex-row md:items-stretch px-2 sm:px-4 py-1 md:py-0 md:h-11 gap-1 md:overflow-x-auto">
           @for (item of visibleNavItems(); track item.id) {
             <a
               [routerLink]="item.path"
               routerLinkActive="nav-item-active"
-              class="nav-item px-4 py-2 text-sm font-medium rounded-none border-b-2 border-transparent text-gray-400 hover:text-white hover:bg-[rgba(255,255,255,0.06)] transition-all"
+              (click)="navOpen = false"
+              class="nav-item px-4 py-3 md:py-2 text-sm font-medium whitespace-nowrap rounded-none border-b-2 border-transparent text-gray-400 hover:text-white hover:bg-[rgba(255,255,255,0.06)] transition-all"
             >
               {{ item.label }}
             </a>
@@ -98,9 +113,12 @@ export class LayoutComponent {
 
   readonly FlaskConical = FlaskConical;
   readonly ChevronDown = ChevronDown;
+  readonly Menu = Menu;
+  readonly X = X;
 
   user = this.auth.currentUser;
   menuOpen = false;
+  navOpen = false;
 
   navItems: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', path: '/dashboard' },

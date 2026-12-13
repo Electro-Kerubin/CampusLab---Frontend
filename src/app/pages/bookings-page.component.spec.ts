@@ -223,6 +223,15 @@ describe('BookingsPageComponent', () => {
       expect(widths()).toEqual(before);
     });
 
+    it('la fila de detalle abarca solo las columnas visibles según el ancho de la pantalla', () => {
+      const ancho = spyOnProperty(window, 'innerWidth');
+      for (const [px, columnas] of [[390, 4], [800, 5], [1280, 7]]) {
+        ancho.and.returnValue(px);
+        window.dispatchEvent(new Event('resize'));
+        expect(comp.detailSpan()).withContext(`${px}px`).toBe(columnas);
+      }
+    });
+
     it('los textos largos se recortan con "…" y el texto completo queda en el title (hover)', () => {
       const largo = 'Laboratorio de Química Analítica Avanzada — Edificio A, Piso 1, Sala 104';
       data.bookings.set([booking(9, 'SOLICITADA', { resourceNombre: largo, purpose: 'Un propósito muy largo '.repeat(5) })]);

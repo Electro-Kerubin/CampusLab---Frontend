@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, signal, computed, linkedSignal, Output, EventEmitter, effect, input, untracked } from '@angular/core';
+import { Component, DestroyRef, inject, signal, computed, linkedSignal, Output, EventEmitter, effect, input, untracked, HostListener } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
@@ -123,13 +123,18 @@ export function prefillFrom(params: { get(name: string): string | null }): Reser
   return { resourceId, date, start, end };
 }
 
+/** Columnas visibles según los cortes md (768) y lg (1024) de Tailwind, contando la del chevron. */
+function visibleColumnCount(): number {
+  return window.innerWidth >= 1024 ? 7 : window.innerWidth >= 768 ? 5 : 4;
+}
+
 @Component({
   selector: 'app-new-reservation-modal',
   standalone: true,
   imports: [CommonModule, FormsModule, LucideAngularModule],
   template: `
-    <div class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-      <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg">
+    <div class="fixed inset-0 bg-black/40 z-50 flex items-start justify-center overflow-y-auto p-4">
+      <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg my-auto">
         <div class="flex items-center justify-between p-6 border-b border-gray-100">
           <h2 class="font-bold text-gray-900">Nueva Reserva</h2>
           <button (click)="close.emit()" class="text-gray-400 hover:text-gray-600 p-1 hover:bg-gray-100 rounded-lg">
@@ -186,8 +191,8 @@ export function prefillFrom(params: { get(name: string): string | null }): Reser
             }
           </div>
           @let errs = fieldErrors();
-          <div class="grid grid-cols-3 gap-3">
-            <div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div class="col-span-2 sm:col-span-1">
               <label for="booking-date" class="block text-xs font-semibold text-gray-600 mb-1.5">Fecha</label>
               <input
                 id="booking-date"
@@ -424,7 +429,7 @@ export class NewReservationModalComponent {
         @if (canCreateBooking()) {
           <button
             (click)="openModal()"
-            class="flex items-center gap-2 bg-[#5cb85c] hover:bg-[#449d44] text-white rounded-lg px-4 py-2 text-sm font-semibold transition-colors shadow-sm"
+            class="flex shrink-0 whitespace-nowrap items-center gap-2 bg-[#5cb85c] hover:bg-[#449d44] text-white rounded-lg px-4 py-2 text-sm font-semibold transition-colors shadow-sm"
           >
             <lucide-icon [img]="Plus" size="16" /> Nueva Reserva
           </button>
@@ -476,18 +481,18 @@ export class NewReservationModalComponent {
       <div class="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
         <div class="overflow-x-auto">
           <!-- table-fixed: los anchos salen de <colgroup>, no del contenido; así ordenar o paginar no mueve las columnas -->
-          <table class="w-full min-w-[480px] table-fixed text-sm">
+          <table class="w-full sm:min-w-[480px] table-fixed text-sm">
             <colgroup>
               @for (col of columns; track col.key) {
                 <col [class]="col.colCls" [style.width]="col.width" />
               }
-              <col style="width: 44px" />
+              <col class="max-sm:!w-8" style="width: 44px" />
             </colgroup>
             <thead>
               <tr class="bg-gray-50 border-b border-gray-200">
                 @for (col of columns; track col.key) {
                   <th
-                    class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider"
+                    class="text-left px-2 sm:px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider"
                     [class]="col.cls"
                     [attr.aria-sort]="sortKey() === col.key ? (sortDir() === 'asc' ? 'ascending' : 'descending') : 'none'"
                   >
@@ -508,7 +513,7 @@ export class NewReservationModalComponent {
                     </button>
                   </th>
                 }
-                <th class="px-4 py-3"></th>
+                <th class="px-1 sm:px-4 py-3"></th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
@@ -520,11 +525,13 @@ export class NewReservationModalComponent {
                   [attr.aria-expanded]="selected()?.id === b.id"
                 >
                   <!-- Cada texto se recorta con "…" (truncate) y el title muestra el texto completo al pasar el mouse -->
-                  <td class="px-4 py-3">
+                  <td class="px-2 sm:px-4 py-3">
                     <span class="block truncate font-mono text-xs text-gray-500" [title]="'#' + b.id">#{{ b.id }}</span>
                   </td>
-                  <td class="px-4 py-3">
-                    <span class="block truncate font-medium text-gray-900" data-cell="resource" [title]="resourceName(b)">{{ resourceName(b) }}</span>
+                  <td class="px-2 sm:px-4 py-3">
+                    <span class="block truncate max-sm:whitespace-normal max-sm:line-clamp-2 font-medium text-gray-900" data-cell="resource" [title]="resourceName(b)">{{ resourceName(b) }}</span>
+                    <!-- En celular la columna Fecha no cabe: la fecha va bajo el recurso -->
+                    <span class="block lg:hidden text-[10px] text-gray-400 font-mono">{{ b.startTime | date: 'dd-MM HH:mm' }}</span>
                   </td>
                   <td class="px-4 py-3 hidden lg:table-cell">
                     <span class="block min-w-0" data-cell="student" [title]="b.studentName ? b.studentName + ' · ' + b.studentEmail : b.studentEmail">
@@ -543,16 +550,16 @@ export class NewReservationModalComponent {
                     <div class="truncate text-gray-900 text-xs">{{ b.startTime | date: 'dd-MM-yyyy' }}</div>
                     <div class="truncate text-gray-400 text-[10px] font-mono">{{ b.startTime | date: 'HH:mm' }}–{{ b.endTime | date: 'HH:mm' }}</div>
                   </td>
-                  <td class="px-4 py-3">
+                  <td class="px-2 sm:px-4 py-3">
                     <span
-                      class="inline-block max-w-full truncate align-middle px-2.5 py-1 rounded-full text-[10px] font-bold"
+                      class="inline-block max-w-full truncate max-sm:whitespace-normal max-sm:text-center align-middle px-2.5 py-1 rounded-full text-[10px] font-bold"
                       [class]="statusClass(b.status)"
                       [title]="statusLabel(b.status)"
                     >
                       {{ statusLabel(b.status) }}
                     </span>
                   </td>
-                  <td class="px-4 py-3">
+                  <td class="px-1 sm:px-4 py-3">
                     <lucide-icon
                       [img]="ChevronRight"
                       size="14"
@@ -565,8 +572,8 @@ export class NewReservationModalComponent {
                 @if (selected(); as sel) {
                   @if (sel.id === b.id) {
                     <tr class="detail-row">
-                      <td colspan="7" class="p-0">
-                        <div class="border-t border-gray-200 bg-blue-50/40 p-5">
+                      <td [attr.colspan]="detailSpan()" class="p-0">
+                        <div class="border-t border-gray-200 bg-blue-50/40 p-4 sm:p-5">
                           <div class="flex items-center justify-between mb-3">
                             <h4 class="font-semibold text-gray-800 text-sm">Reserva #{{ sel.id }} — Detalle</h4>
                             <button (click)="selected.set(null)" aria-label="Cerrar detalle" class="text-gray-400 hover:text-gray-600">
@@ -574,7 +581,7 @@ export class NewReservationModalComponent {
                             </button>
                           </div>
                           <!-- En el detalle el texto se muestra completo (con salto de línea si es largo) -->
-                          <div class="grid grid-cols-2 md:grid-cols-4 gap-6 mb-4">
+                          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-6 mb-4">
                             <div class="min-w-0"><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Recurso</p><p class="text-sm font-medium text-gray-800 break-words">{{ resourceName(sel) }}</p></div>
                             <div class="min-w-0"><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Solicitante</p>@if (sel.studentName) {<p class="text-sm font-medium text-gray-800 break-words">{{ sel.studentName }}</p>}<p class="text-xs text-gray-600 break-words">{{ sel.studentEmail }}</p></div>
                             <div class="min-w-0"><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Propósito</p><p class="text-sm font-medium text-gray-800 break-words">{{ sel.purpose }}</p></div>
@@ -582,7 +589,7 @@ export class NewReservationModalComponent {
                           </div>
 
                           @if (hasQr(sel.status)) {
-                            <button type="button" (click)="qrBooking.set(sel)" data-show-qr class="mb-3 px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-300 bg-white text-gray-700 hover:bg-gray-50">
+                            <button type="button" (click)="qrBooking.set(sel)" data-show-qr class="mb-3 w-full sm:w-auto px-3 py-3 sm:py-1.5 rounded-lg text-sm sm:text-xs font-semibold border border-gray-300 bg-white text-gray-700 hover:bg-gray-50">
                               Ver QR
                             </button>
                           }
@@ -723,6 +730,13 @@ export class BookingsPageComponent {
   prefill = signal<ReservationPrefill | null>(prefillFrom(this.route.snapshot.queryParamMap));
   qrBooking = signal<Booking | null>(null);
   selected = signal<Booking | null>(null);
+  /** La fila de detalle abarca solo las columnas visibles: con un colspan mayor, table-fixed aplasta las demás. */
+  readonly detailSpan = signal(visibleColumnCount());
+
+  @HostListener('window:resize')
+  onResize(): void {
+    this.detailSpan.set(visibleColumnCount());
+  }
   changingStatus = signal(false);
   statusError = signal<string | null>(null);
 
@@ -786,12 +800,12 @@ export class BookingsPageComponent {
    * y colCls oculta su <col>, para que una columna oculta no deje un hueco: en móvil quedan ID, Recurso y Estado.
    */
   readonly columns: { key: SortKey; label: string; cls: string; colCls: string; width: string | null }[] = [
-    { key: 'id', label: 'ID', cls: '', colCls: '', width: '84px' },
+    { key: 'id', label: 'ID', cls: '', colCls: 'max-sm:!w-14', width: '84px' },
     { key: 'resource', label: 'Recurso', cls: '', colCls: '', width: null },
     { key: 'student', label: 'Solicitante', cls: 'hidden lg:table-cell', colCls: 'hidden lg:table-column', width: '22%' },
     { key: 'purpose', label: 'Propósito', cls: 'hidden md:table-cell', colCls: 'hidden md:table-column', width: '22%' },
     { key: 'start', label: 'Fecha / Hora', cls: 'hidden lg:table-cell', colCls: 'hidden lg:table-column', width: '140px' },
-    { key: 'status', label: 'Estado', cls: '', colCls: '', width: '140px' },
+    { key: 'status', label: 'Estado', cls: '', colCls: 'max-sm:!w-[104px]', width: '140px' },
   ];
 
   resourceName(b: Booking): string {

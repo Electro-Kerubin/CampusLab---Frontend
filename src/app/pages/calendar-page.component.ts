@@ -92,7 +92,7 @@ const addDays = (d: Date, days: number) => new Date(d.getFullYear(), d.getMonth(
           <table class="w-full min-w-[640px] table-fixed border-collapse text-xs">
             <thead>
               <tr class="border-b border-gray-200 bg-gray-50">
-                <th class="w-14 py-2"><span class="sr-only">Hora</span></th>
+                <th class="sticky left-0 z-[1] bg-gray-50 w-14 py-2"><span class="sr-only">Hora</span></th>
                 @for (d of week(); track d.date; let i = $index) {
                   <th class="py-2 font-semibold" [class]="d.isToday ? 'text-[#449d44]' : 'text-gray-500'">
                     {{ dayNames[i] }} {{ d.date.slice(8) }}-{{ d.date.slice(5, 7) }}
@@ -103,7 +103,7 @@ const addDays = (d: Date, days: number) => new Date(d.getFullYear(), d.getMonth(
             <tbody>
               @for (hour of hours(); track hour; let h = $index) {
                 <tr class="border-b border-gray-100">
-                  <th class="py-1 text-[10px] font-mono font-normal text-gray-400">{{ hourLabel(hour) }}</th>
+                  <th class="sticky left-0 z-[1] bg-white py-1 text-[10px] font-mono font-normal text-gray-400">{{ hourLabel(hour) }}</th>
                   @for (d of week(); track d.date) {
                     @let slot = d.slots[h];
                     <td class="p-0.5 border-l border-gray-100">
