@@ -15,3 +15,8 @@ export function matchesText(term: string | null | undefined, ...fields: (string 
   const t = normalizeText(term);
   return !t || fields.some((f) => normalizeText(f).includes(t));
 }
+
+/** "Nombre · Laboratorio": identifica un recurso cuando el mismo nombre existe en varios laboratorios. */
+export function resourceLabel(r: { name: string; labName?: string | null }): string {
+  return r.labName ? `${r.name} · ${r.labName}` : r.name;
+}

@@ -179,41 +179,82 @@ describe('CatalogPageComponent', () => {
     expect(comp.activeResourceType()).toBe('INSUMO');
   });
 
-  describe('ajustar stock', () => {
-    beforeEach(() => create(['TECNICO']));
-
-    it('envía el delta ingresado', () => {
-      spyOn(window, 'prompt').and.returnValue('-3');
-      spyOn(data, 'adjustStock').and.returnValue(of({} as CatalogResource));
-      comp.promptAdjustStock(10, 'Microscopio Zeiss');
-      expect(data.adjustStock).toHaveBeenCalledWith(10, { delta: -3 });
-    });
-
-    it('cancelar el prompt no hace nada', () => {
-      spyOn(window, 'prompt').and.returnValue(null);
-      spyOn(data, 'adjustStock');
-      comp.promptAdjustStock(10, 'x');
-      expect(data.adjustStock).not.toHaveBeenCalled();
-      expect(comp.actionError()).toBeNull();
-    });
-
-    ['0', 'abc'].forEach((input) =>
-      it(`rechaza "${input}" con un mensaje sin llamar al backend`, () => {
-        spyOn(window, 'prompt').and.returnValue(input);
-        spyOn(data, 'adjustStock');
-        comp.promptAdjustStock(10, 'x');
-        expect(data.adjustStock).not.toHaveBeenCalled();
-        expect(comp.actionError()).toBe('Ingresa un número distinto de 0.');
-      })
-    );
-
-    it('muestra el mensaje del backend si el ajuste falla', () => {
-      spyOn(console, 'error');
-      spyOn(window, 'prompt').and.returnValue('5');
-      spyOn(data, 'adjustStock').and.returnValue(throwError(() => ({ error: { message: 'Stock insuficiente' } })));
-      comp.promptAdjustStock(10, 'x');
+  describe('ajustar stock (modal)', () => {
+    const modal = () => root().querySelector('app-adjust-stock-modal');
+    const input = () => root().querySelector<HTMLInputElement>('#adjust-stock-delta')!;
+    const accept = () => Array.from(root().querySelectorAll<HTMLButtonElement>('app-adjust-stock-modal button')).find((b) => b.textContent?.includes('Aceptar'))!;
+    const type = (value: string) => {
+      input().value = value;
+      input().dispatchEvent(new Event('input'));
       fixture.detectChanges();
-      expect(text()).toContain('Stock insuficiente');
+    };
+
+    beforeEach(() => {
+      create(['TECNICO']);
+      goToTab('supplies');
+      spyOn(window, 'prompt'); // ya no se usa el prompt del navegador
+    });
+
+    it('"Ajustar stock" abre el modal con título, el recurso y su stock actual', () => {
+      button('Ajustar stock')!.click();
+      fixture.detectChanges();
+      expect(modal()).not.toBeNull();
+      expect(modal()!.textContent).toContain('Ajustar stock');
+      expect(modal()!.textContent).toContain('Guantes');
+      expect(modal()!.querySelector('[data-current]')!.textContent).toContain('2 de 4 caja');
+      expect(window.prompt).not.toHaveBeenCalled();
+    });
+
+    it('Aceptar envía el ajuste, cierra el modal y avisa con un toast', () => {
+      spyOn(data, 'adjustStock').and.returnValue(of({ quantityAvailable: 1 } as CatalogResource));
+      button('Ajustar stock')!.click();
+      fixture.detectChanges();
+
+      root().querySelector<HTMLButtonElement>('[data-mode=remove]')!.click();
+      fixture.detectChanges();
+      type('1');
+      const reason = root().querySelector<HTMLSelectElement>('#adjust-stock-reason')!;
+      reason.value = 'Consumo en práctica';
+      reason.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+      accept().click();
+      fixture.detectChanges();
+
+      expect(data.adjustStock).toHaveBeenCalledWith(20, { delta: -1, note: 'Consumo en práctica' });
+      expect(modal()).toBeNull();
+      expect(TestBed.inject(ToastService).toasts()[0].message).toBe('Se restaron 1 caja a «Guantes». Disponible: 2 → 1.');
+    });
+
+    it('Cancelar cierra sin llamar al backend', () => {
+      spyOn(data, 'adjustStock');
+      button('Ajustar stock')!.click();
+      fixture.detectChanges();
+      type('3');
+      Array.from(root().querySelectorAll<HTMLButtonElement>('app-adjust-stock-modal button'))
+        .find((b) => b.textContent?.includes('Cancelar'))!
+        .click();
+      fixture.detectChanges();
+
+      expect(modal()).toBeNull();
+      expect(data.adjustStock).not.toHaveBeenCalled();
+    });
+
+    it('si el backend rechaza el ajuste, el modal queda abierto y el motivo sale en un toast', () => {
+      spyOn(console, 'error');
+      spyOn(data, 'adjustStock').and.returnValue(throwError(() => ({ error: { message: 'Stock insuficiente' } })));
+      comp.openAdjustStock(data.resources()[1]);
+      fixture.detectChanges();
+      root().querySelector<HTMLButtonElement>('[data-mode=count]')!.click();
+      fixture.detectChanges();
+      type('0');
+      accept().click();
+      fixture.detectChanges();
+
+      expect(modal()).not.toBeNull();
+      expect(comp.adjusting()).toBeFalse();
+      expect(TestBed.inject(ToastService).toasts()[0]).toEqual(
+        jasmine.objectContaining({ type: 'error', message: 'No se pudo ajustar el stock: Stock insuficiente' })
+      );
     });
   });
 

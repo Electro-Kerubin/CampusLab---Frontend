@@ -44,6 +44,33 @@ describe('buildReportPdf', () => {
     }
   });
 
+  it('muestra el período filtrado en el encabezado', () => {
+    const raw = buildReportPdf(jsPDF, input({ period: 'Ultimos 7 dias \u002805-12-2026 al 11-12-2026\u0029' })).output();
+    expect(raw).toContain('05-12-2026 al 11-12-2026');
+    expect(raw).toContain('Ultimos 7 dias');
+  });
+
+  it('sin período no agrega la línea', () => {
+    expect(buildReportPdf(jsPDF, input()).output()).not.toContain('odo:');
+  });
+
+  it('la distribución de estados lleva leyenda con cantidad y porcentaje, y el % en la dona', () => {
+    const raw = buildReportPdf(jsPDF, input({
+      statusDistribution: [
+        { label: 'Devuelta', value: 150, color: '#9ca3af' },
+        { label: 'Aprobada', value: 45, color: '#5cb85c' },
+        { label: 'Solicitada', value: 5, color: '#fbbf24' },
+      ],
+    })).output();
+    // 75 % / 22,5 % / 2,5 %: en la leyenda y, los que caben, también sobre la dona
+    expect(raw.split('(75%)').length - 1).toBe(2);
+    expect(raw.split('(22,5%)').length - 1).toBe(0); // >= 10 % se redondea
+    expect(raw.split('(23%)').length - 1).toBe(2);
+    expect(raw.split('(2,5%)').length - 1).toBe(1); // < 5 %: solo en la leyenda
+    expect(raw).toContain('(100%)');
+    expect(raw).toContain('(reservas)');
+  });
+
   it('agrega páginas cuando el contenido no cabe y numera todas', () => {
     const charts = Array.from({ length: 6 }, (_, i) => ({ title: `Grafico ${i}`, image: tinyPng(), aspect: 2 }));
     const doc = buildReportPdf(jsPDF, input({ charts }));

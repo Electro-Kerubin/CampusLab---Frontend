@@ -8,6 +8,7 @@ import { BookingsPageComponent, NewReservationModalComponent } from './bookings-
 import { DataService } from '../services/data.service';
 import { AuthService } from '../services/auth.service';
 import { ToastService } from '../services/toast.service';
+import { CircleCheck, CirclePlay, CircleX, LucideIconData, PackageOpen, Undo2 } from 'lucide-angular';
 import { Booking, BookingStatus, CatalogResource, Role } from '../models';
 
 const booking = (id: number, status: BookingStatus, extra: Partial<Booking> = {}): Booking => ({
@@ -137,6 +138,198 @@ describe('BookingsPageComponent', () => {
     expect(text()).not.toContain('Reserva #1 — Detalle');
   });
 
+  describe('orden por columnas', () => {
+    const ids = () => comp.paged().map((b) => b.id);
+    const header = (key: string) => root().querySelector<HTMLButtonElement>(`[data-sort="${key}"]`)!;
+    const click = (key: string) => {
+      header(key).click();
+      fixture.detectChanges();
+    };
+
+    beforeEach(() => {
+      create(['ADMIN']);
+      data.bookings.set([
+        booking(3, 'DEVUELTA', { resourceNombre: 'Laboratorio 10', studentEmail: 'beatriz@duocuc.cl', startTime: '2026-12-12T09:00:00' }),
+        booking(1, 'CANCELADA', { resourceNombre: 'Ácido clorhídrico', studentEmail: 'zoe@duocuc.cl', startTime: '2026-12-10T15:00:00' }),
+        booking(4, 'SOLICITADA', { resourceNombre: 'laboratorio 2', studentEmail: 'Ana@duocuc.cl', startTime: '2026-12-11T08:00:00' }),
+        booking(2, 'EN_USO', { resourceNombre: 'Microscopio', studentEmail: 'carla@duocuc.cl', startTime: '2026-12-10T09:30:00' }),
+      ]);
+      fixture.detectChanges();
+    });
+
+    it('sin orden elegido respeta el orden original', () => {
+      expect(ids()).toEqual([3, 1, 4, 2]);
+      expect(root().querySelectorAll('th[aria-sort="none"]').length).toBe(6);
+    });
+
+    it('clic: ascendente, otro clic: descendente, otro: vuelve al original', () => {
+      click('id');
+      expect(ids()).toEqual([1, 2, 3, 4]);
+      expect(header('id').closest('th')!.getAttribute('aria-sort')).toBe('ascending');
+
+      click('id');
+      expect(ids()).toEqual([4, 3, 2, 1]);
+      expect(header('id').closest('th')!.getAttribute('aria-sort')).toBe('descending');
+
+      click('id');
+      expect(ids()).toEqual([3, 1, 4, 2]);
+      expect(comp.sortKey()).toBeNull();
+    });
+
+    it('al cambiar de columna parte en ascendente', () => {
+      click('id');
+      click('id');
+      click('student');
+      expect(comp.sortDir()).toBe('asc');
+      expect(ids()).toEqual([4, 3, 2, 1]); // Ana, beatriz, carla, zoe: sin distinguir mayúsculas
+    });
+
+    it('textos en orden español: ignora tildes y mayúsculas, y "2" va antes que "10"', () => {
+      click('resource');
+      expect(comp.paged().map((b) => b.resourceNombre)).toEqual([
+        'Ácido clorhídrico', 'laboratorio 2', 'Laboratorio 10', 'Microscopio',
+      ]);
+    });
+
+    it('fecha por fecha y hora real; estado según el flujo, no alfabético', () => {
+      click('start');
+      expect(ids()).toEqual([2, 1, 4, 3]);
+
+      click('status');
+      expect(comp.paged().map((b) => b.status)).toEqual(['SOLICITADA', 'EN_USO', 'DEVUELTA', 'CANCELADA']);
+      click('status');
+      expect(comp.paged().map((b) => b.status)).toEqual(['CANCELADA', 'DEVUELTA', 'EN_USO', 'SOLICITADA']);
+    });
+
+    it('ordena TODAS las reservas filtradas, no solo la página visible, y vuelve a la página 1', () => {
+      data.bookings.set(Array.from({ length: 30 }, (_, i) => booking(i + 1, 'SOLICITADA')));
+      comp.goToPage(3);
+      click('id');
+      click('id');
+      expect(comp.currentPage()).toBe(1);
+      expect(ids()).toEqual([30, 29, 28, 27, 26, 25, 24, 23, 22, 21]);
+    });
+
+    it('la tabla tiene anchos fijos: ordenar no cambia el ancho de las columnas', () => {
+      const table = root().querySelector('table')!;
+      expect(table.classList).toContain('table-fixed');
+      const cols = Array.from(table.querySelectorAll('colgroup col')) as HTMLElement[];
+      expect(cols.map((c) => c.style.width)).toEqual(['84px', '', '22%', '22%', '140px', '140px', '44px']);
+
+      const widths = () => Array.from(table.querySelectorAll('th')).map((th) => th.getBoundingClientRect().width);
+      const before = widths();
+      click('resource');
+      click('resource');
+      expect(widths()).toEqual(before);
+    });
+
+    it('los textos largos se recortan con "…" y el texto completo queda en el title (hover)', () => {
+      const largo = 'Laboratorio de Química Analítica Avanzada — Edificio A, Piso 1, Sala 104';
+      data.bookings.set([booking(9, 'SOLICITADA', { resourceNombre: largo, purpose: 'Un propósito muy largo '.repeat(5) })]);
+      fixture.detectChanges();
+
+      const cell = root().querySelector<HTMLElement>('[data-cell="resource"]')!;
+      expect(cell.classList).toContain('truncate');
+      expect(cell.title).toBe(largo);
+      expect(root().querySelector<HTMLElement>('[data-cell="purpose"]')!.title).toContain('Un propósito muy largo');
+      expect(root().querySelector<HTMLElement>('[data-cell="student"]')!.title).toBe('alumno9@duocuc.cl');
+    });
+
+    it('el orden se combina con el filtro de estado', () => {
+      comp.filterStatus.set('CANCELADA');
+      click('id');
+      expect(ids()).toEqual([1]);
+    });
+  });
+
+  describe('paginación', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => booking(i + 1, i % 2 ? 'APROBADA' : 'SOLICITADA'));
+    const rowIds = () =>
+      Array.from(root().querySelectorAll('tbody tr')).map((r) => Number(/#(\d+)/.exec(r.textContent ?? '')?.[1]));
+    const range = () => root().querySelector('[data-range]')?.textContent?.trim();
+    const pageButtons = () =>
+      Array.from(root().querySelectorAll('nav[aria-label="Paginación de reservas"] button, nav[aria-label="Paginación de reservas"] span[aria-hidden]'))
+        .map((el) => el.getAttribute('aria-label')?.replace('Página ', '') ?? el.textContent!.trim())
+        .filter((t) => !/anterior|siguiente/.test(t));
+
+    beforeEach(() => {
+      create(['ADMIN']);
+      data.bookings.set(many(57));
+      fixture.detectChanges();
+    });
+
+    it('muestra 10 filas por defecto, con el rango y los números de página', () => {
+      expect(rowIds()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(range()).toBe('1–10 de 57');
+      expect(pageButtons()).toEqual(['1', '2', '…', '6']);
+    });
+
+    it('se puede cambiar a 5 o 25 filas por página', () => {
+      const select = root().querySelector<HTMLSelectElement>('#bookings-page-size')!;
+      expect(Array.from(select.options).map((o) => o.textContent?.trim())).toEqual(['5', '10', '25']);
+
+      comp.pageSize.set(25);
+      fixture.detectChanges();
+      expect(rowIds().length).toBe(25);
+      expect(range()).toBe('1–25 de 57');
+
+      comp.pageSize.set(5);
+      fixture.detectChanges();
+      expect(rowIds()).toEqual([1, 2, 3, 4, 5]);
+      expect(comp.totalPages()).toBe(12);
+    });
+
+    it('los botones navegan entre páginas y se desactivan en los extremos', () => {
+      const prev = () => root().querySelector<HTMLButtonElement>('[aria-label="Página anterior"]')!;
+      const next = () => root().querySelector<HTMLButtonElement>('[aria-label="Página siguiente"]')!;
+      expect(prev().disabled).toBeTrue();
+
+      next().click();
+      fixture.detectChanges();
+      expect(rowIds()[0]).toBe(11);
+      expect(root().querySelector('[aria-current="page"]')?.textContent?.trim()).toBe('2');
+
+      root().querySelector<HTMLButtonElement>('[aria-label="Página 6"]')!.click();
+      fixture.detectChanges();
+      expect(rowIds()).toEqual([51, 52, 53, 54, 55, 56, 57]);
+      expect(range()).toBe('51–57 de 57');
+      expect(next().disabled).toBeTrue();
+      expect(pageButtons()).toEqual(['1', '…', '5', '6']);
+    });
+
+    it('buscar, filtrar o cambiar el tamaño vuelve a la página 1', () => {
+      comp.goToPage(4);
+      comp.filterStatus.set('APROBADA');
+      expect(comp.currentPage()).toBe(1);
+
+      comp.goToPage(2);
+      comp.search.set('alumno');
+      expect(comp.currentPage()).toBe(1);
+
+      comp.goToPage(3);
+      comp.pageSize.set(25);
+      expect(comp.currentPage()).toBe(1);
+    });
+
+    it('si la lista se achica no queda en una página vacía', () => {
+      comp.goToPage(6);
+      data.bookings.set(many(12));
+      fixture.detectChanges();
+      expect(comp.currentPage()).toBe(2);
+      expect(rowIds()).toEqual([11, 12]);
+    });
+
+    it('con pocas reservas muestra una sola página; sin resultados oculta el paginador', () => {
+      data.bookings.set(many(3));
+      fixture.detectChanges();
+      expect(pageButtons()).toEqual(['1']);
+
+      comp.search.set('zzz');
+      fixture.detectChanges();
+      expect(root().querySelector('nav[aria-label="Paginación de reservas"]')).toBeNull();
+    });
+  });
+
   describe('cambio de estado (solo TECNICO/ADMIN)', () => {
     it('ofrece solo las transiciones válidas de la máquina de estados', () => {
       create(['TECNICO']);
@@ -180,6 +373,34 @@ describe('BookingsPageComponent', () => {
 
       expect(text()).toContain('No hay stock disponible');
       expect(comp.changingStatus()).toBeFalse();
+      expect(TestBed.inject(ToastService).toasts()[0]).toEqual(
+        jasmine.objectContaining({ type: 'error', message: 'Reserva #1: No hay stock disponible' })
+      );
+    });
+
+    describe('toast al cambiar de estado, con ícono propio por estado', () => {
+      const cases: [BookingStatus, string, string, 'success' | 'warning', LucideIconData][] = [
+        ['APROBADA', 'fue aprobada', 'text-green-600', 'success', CircleCheck],
+        ['EN_PREPARACION', 'pasó a preparación', 'text-blue-500', 'success', PackageOpen],
+        ['EN_USO', 'quedó en uso', 'text-sky-500', 'success', CirclePlay],
+        ['DEVUELTA', 'fue devuelta', 'text-gray-500', 'success', Undo2],
+        ['CANCELADA', 'fue cancelada', 'text-red-500', 'warning', CircleX],
+      ];
+      cases.forEach(([status, text, color, type, icon]) =>
+        it(`${status}: "${text}" en un toast ${type === 'warning' ? 'ámbar' : 'verde'}`, () => {
+          create(['ADMIN']);
+          spyOn(data, 'updateBookingStatus').and.returnValue(
+            of(booking(1, status, { resourceNombre: 'Microscopio Zeiss' }))
+          );
+          comp.changeStatus(1, status);
+
+          const [t] = TestBed.inject(ToastService).toasts();
+          expect(t.message).toBe(`La reserva #1 (Microscopio Zeiss) ${text}.`);
+          expect(t.type).toBe(type);
+          expect(t.iconColor).toBe(color);
+          expect(t.icon).toBe(icon);
+        })
+      );
     });
 
     it('un ESTUDIANTE ve el detalle pero no puede cambiar el estado', () => {

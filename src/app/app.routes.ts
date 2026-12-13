@@ -38,6 +38,24 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'calendar',
+        canActivate: [roleGuard('calendar')],
+        loadComponent: () =>
+          import('./pages/calendar-page.component').then((m) => m.CalendarPageComponent),
+      },
+      {
+        path: 'scan',
+        canActivate: [roleGuard('scan')],
+        loadComponent: () =>
+          import('./pages/scan-page.component').then((m) => m.ScanPageComponent),
+      },
+      {
+        path: 'scan/:id',
+        canActivate: [roleGuard('scan')],
+        loadComponent: () =>
+          import('./pages/scan-result-page.component').then((m) => m.ScanResultPageComponent),
+      },
+      {
         path: 'catalog',
         canActivate: [roleGuard('catalog')],
         loadComponent: () =>

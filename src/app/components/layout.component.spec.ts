@@ -4,8 +4,7 @@ import { signal } from '@angular/core';
 import { Router, provideRouter } from '@angular/router';
 import { LayoutComponent } from './layout.component';
 import { AuthService } from '../services/auth.service';
-import { DataService } from '../services/data.service';
-import { AppUser, Booking, CatalogResource, Lab, Role } from '../models';
+import { AppUser, Role } from '../models';
 
 describe('LayoutComponent', () => {
   let userRoles: Role[];
@@ -15,10 +14,6 @@ describe('LayoutComponent', () => {
   let router: Router;
   const root = () => fixture.nativeElement as HTMLElement;
   const text = () => root().textContent ?? '';
-
-  const bookings = signal<Booking[]>([]);
-  const labs = signal<Lab[]>([]);
-  const resources = signal<CatalogResource[]>([]);
 
   beforeEach(() => {
     userRoles = ['ADMIN'];
@@ -33,19 +28,11 @@ describe('LayoutComponent', () => {
       logout: jasmine.createSpy('logout').and.resolveTo(),
       hasAnyRole: (...r: Role[]) => r.some((x) => userRoles.includes(x)),
     };
-    bookings.set([
-      { id: 3, resourceId: 301, resourceNombre: 'Sala Cómputo C1', studentEmail: 'ana@duocuc.cl', purpose: 'Render' } as Booking,
-      { id: 13, resourceId: 302, resourceNombre: 'Sala Cómputo C2', studentEmail: 'jorge@duocuc.cl', purpose: 'Video' } as Booking,
-    ]);
-    labs.set([{ id: 1, name: 'Laboratorio A102', location: 'Edificio A' } as Lab]);
-    resources.set([{ id: 101, name: 'Impresora 3D Ultimaker', brand: 'Ultimaker', model: 'S5', labName: 'Laboratorio A102' } as CatalogResource]);
-
     TestBed.configureTestingModule({
       imports: [LayoutComponent],
       providers: [
         provideRouter([]),
         { provide: AuthService, useValue: auth },
-        { provide: DataService, useValue: { bookings, labs, resources } },
       ],
     });
     router = TestBed.inject(Router);
@@ -63,16 +50,18 @@ describe('LayoutComponent', () => {
   };
 
   it('el menú muestra solo las pantallas que permite el rol', () => {
-    expect(menuFor(['TECNICO'])).toEqual(['Dashboard', 'Reservas', 'Catálogo de Recursos']);
+    expect(menuFor(['TECNICO'])).toEqual(['Dashboard', 'Reservas', 'Calendario', 'Escanear QR', 'Catálogo de Recursos']);
     expect(menuFor(['ESTUDIANTE'])).toEqual(['Dashboard', 'Reservas']);
     expect(menuFor(['AUDITOR'])).toEqual(['Dashboard', 'Auditoría']);
   });
 
-  it('muestra las 5 secciones de navegación con sus rutas', () => {
+  it('muestra las 7 secciones de navegación con sus rutas', () => {
     const links = Array.from(root().querySelectorAll('nav a')).map((a) => [a.textContent?.trim(), a.getAttribute('href')]);
     expect(links).toEqual([
       ['Dashboard', '/dashboard'],
       ['Reservas', '/bookings'],
+      ['Calendario', '/calendar'],
+      ['Escanear QR', '/scan'],
       ['Catálogo de Recursos', '/catalog'],
       ['Reportería', '/reports'],
       ['Auditoría', '/audit'],
@@ -97,55 +86,5 @@ describe('LayoutComponent', () => {
     expect(auth.logout).toHaveBeenCalledTimes(1);
     expect(router.navigate).toHaveBeenCalledWith(['/login']);
     expect(comp.menuOpen).toBeFalse();
-  });
-
-  describe('buscador global', () => {
-    it('no busca con menos de 2 caracteres', () => {
-      comp.searchQuery.set('s');
-      expect(comp.bookingResults()).toEqual([]);
-      expect(comp.hasResults()).toBeFalse();
-    });
-
-    it('encuentra reservas, laboratorios y recursos por texto', () => {
-      comp.searchQuery.set('a102');
-      expect(comp.labResults().map((l) => l.id)).toEqual([1]);
-      expect(comp.resourceResults().map((r) => r.id)).toEqual([101]);
-      comp.searchQuery.set('ultimaker');
-      expect(comp.resourceResults().map((r) => r.id)).toEqual([101]);
-      comp.searchQuery.set('jorge');
-      expect(comp.bookingResults().map((b) => b.id)).toEqual([13]);
-    });
-
-    it('"#3" busca el id exacto; "3" busca ids que lo contienen', () => {
-      comp.searchQuery.set('#3');
-      expect(comp.bookingResults().map((b) => b.id)).toEqual([3]);
-      comp.searchQuery.set('13');
-      expect(comp.bookingResults().map((b) => b.id)).toEqual([13]);
-    });
-
-    it('Enter lleva a Reservas con el filtro si hay reservas que coinciden', () => {
-      comp.searchQuery.set('  jorge ');
-      comp.goToFirstResult();
-      expect(router.navigate).toHaveBeenCalledWith(['/bookings'], { queryParams: { q: 'jorge' } });
-    });
-
-    it('Enter lleva al Catálogo si solo hay laboratorios o recursos', () => {
-      comp.searchQuery.set('edificio a');
-      comp.goToFirstResult();
-      expect(router.navigate).toHaveBeenCalledWith(['/catalog'], { queryParams: { q: 'edificio a' } });
-    });
-
-    it('Enter sin resultados no navega', () => {
-      comp.searchQuery.set('zzzz');
-      comp.goToFirstResult();
-      expect(router.navigate).not.toHaveBeenCalled();
-    });
-
-    it('los resultados solo se muestran con foco y 2+ caracteres', () => {
-      comp.searchQuery.set('jorge');
-      expect(comp.showResults()).toBeFalse();
-      comp.searchFocused.set(true);
-      expect(comp.showResults()).toBeTrue();
-    });
   });
 });

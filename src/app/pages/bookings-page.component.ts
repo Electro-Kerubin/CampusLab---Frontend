@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, signal, computed, Output, EventEmitter } from '@angular/core';
+import { Component, DestroyRef, inject, signal, computed, linkedSignal, Output, EventEmitter, effect, input, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
@@ -6,6 +6,8 @@ import { DataService } from '../services/data.service';
 import { AuthService } from '../services/auth.service';
 import { ToastService } from '../services/toast.service';
 import { resourceIcon } from '../shared/resource-icons';
+import { QR_STATUSES } from '../shared/booking-qr';
+import { QrModalComponent } from '../components/qr-modal.component';
 import {
   Booking,
   BookingStatus,
@@ -21,10 +23,56 @@ import {
   Plus,
   Search,
   Filter,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
+  ChevronLeft,
   ChevronRight,
   X,
+  LucideIconData,
+  Hourglass,
+  CircleCheck,
+  PackageOpen,
+  CirclePlay,
+  Undo2,
+  CircleX,
 } from 'lucide-angular';
 import { matchesText } from '../shared/text-search';
+
+type SortKey = 'id' | 'resource' | 'student' | 'purpose' | 'start' | 'status';
+
+/** Texto, ícono y color del toast que confirma cada cambio de estado ("La reserva #12 (...) fue aprobada."). */
+const STATUS_TOAST: Record<BookingStatus, { text: string; icon: LucideIconData; iconColor: string; tone: 'success' | 'warning' }> = {
+  SOLICITADA: { text: 'volvió a quedar solicitada', icon: Hourglass, iconColor: 'text-amber-500', tone: 'success' },
+  APROBADA: { text: 'fue aprobada', icon: CircleCheck, iconColor: 'text-green-600', tone: 'success' },
+  EN_PREPARACION: { text: 'pasó a preparación', icon: PackageOpen, iconColor: 'text-blue-500', tone: 'success' },
+  EN_USO: { text: 'quedó en uso', icon: CirclePlay, iconColor: 'text-sky-500', tone: 'success' },
+  DEVUELTA: { text: 'fue devuelta', icon: Undo2, iconColor: 'text-gray-500', tone: 'success' },
+  CANCELADA: { text: 'fue cancelada', icon: CircleX, iconColor: 'text-red-500', tone: 'warning' },
+};
+
+const textCollator = new Intl.Collator('es', { sensitivity: 'base', numeric: true });
+
+/**
+ * Compara dos reservas por una columna. Textos en orden alfabético español (sin distinguir tildes ni mayúsculas,
+ * y "Lab 2" antes que "Lab 10"); el estado sigue el flujo (Solicitada → … → Devuelta → Cancelada), no el alfabeto.
+ */
+function compareBookings(a: Booking, b: Booking, key: SortKey): number {
+  switch (key) {
+    case 'id':
+      return a.id - b.id;
+    case 'resource':
+      return textCollator.compare(a.resourceNombre || `Recurso #${a.resourceId}`, b.resourceNombre || `Recurso #${b.resourceId}`);
+    case 'student':
+      return textCollator.compare(a.studentName || a.studentEmail, b.studentName || b.studentEmail);
+    case 'purpose':
+      return textCollator.compare(a.purpose ?? '', b.purpose ?? '');
+    case 'start':
+      return new Date(a.startTime).getTime() - new Date(b.startTime).getTime();
+    case 'status':
+      return ALL_STATUSES.indexOf(a.status) - ALL_STATUSES.indexOf(b.status);
+  }
+}
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -54,6 +102,25 @@ export function defaultSlot(now: Date): { date: string; start: string; end: stri
     return { date: toLocalDate(tomorrow), start: '09:00', end: '10:00' };
   }
   return { date: toLocalDate(start), start: toLocalTime(start), end: toLocalTime(end) };
+}
+
+export interface ReservationPrefill {
+  resourceId: number;
+  date: string;
+  start: string;
+  end: string;
+}
+
+/** Lee ?new=1&resourceId=&date=&start= ; devuelve null si falta algo o no tiene el formato esperado. */
+export function prefillFrom(params: { get(name: string): string | null }): ReservationPrefill | null {
+  const resourceId = Number(params.get('resourceId'));
+  const date = params.get('date') ?? '';
+  const start = params.get('start') ?? '';
+  if (!params.get('new') || !Number.isInteger(resourceId) || resourceId <= 0) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(start)) return null;
+  const hour = Number(start.slice(0, 2));
+  const end = hour === 23 ? '23:59' : `${pad(hour + 1)}:${start.slice(3)}`;
+  return { resourceId, date, start, end };
 }
 
 @Component({
@@ -193,6 +260,7 @@ export class NewReservationModalComponent {
 
   readonly X = X;
   readonly resourceIcon = resourceIcon;
+  readonly prefill = input<ReservationPrefill | null>(null);
   @Output() close = new EventEmitter<void>();
   @Output() saved = new EventEmitter<CreateBookingRequest>();
 
@@ -224,6 +292,21 @@ export class NewReservationModalComponent {
 
     const timer = setInterval(() => this.now.set(new Date()), 30_000);
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
+
+    // Los datos del calendario se aplican una sola vez, cuando el recurso ya está cargado
+    const applied = effect(() => {
+      const p = this.prefill();
+      if (!p) return;
+      const resource = this.dataService.resources().find((r) => r.id === p.resourceId);
+      if (!resource) return;
+      untracked(() => {
+        this.selectResource(resource);
+        this.date = p.date;
+        this.startHour = p.start;
+        this.endHour = p.end;
+      });
+      applied.destroy();
+    });
   }
 
   /** Hoy (hora local): no se puede elegir un día anterior. */
@@ -327,11 +410,11 @@ export class NewReservationModalComponent {
 @Component({
   selector: 'app-bookings-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, LucideAngularModule, NewReservationModalComponent],
+  imports: [CommonModule, FormsModule, LucideAngularModule, NewReservationModalComponent, QrModalComponent],
   template: `
     <div class="p-4 sm:p-8">
       @if (showModal()) {
-        <app-new-reservation-modal (close)="showModal.set(false)" (saved)="onSaved($event)" />
+        <app-new-reservation-modal [prefill]="prefill()" (close)="closeModal()" (saved)="onSaved($event)" />
       }
 
       <div class="flex items-center justify-between mb-6">
@@ -340,7 +423,7 @@ export class NewReservationModalComponent {
         </div>
         @if (canCreateBooking()) {
           <button
-            (click)="showModal.set(true)"
+            (click)="openModal()"
             class="flex items-center gap-2 bg-[#5cb85c] hover:bg-[#449d44] text-white rounded-lg px-4 py-2 text-sm font-semibold transition-colors shadow-sm"
           >
             <lucide-icon [img]="Plus" size="16" /> Nueva Reserva
@@ -392,42 +475,80 @@ export class NewReservationModalComponent {
 
       <div class="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
         <div class="overflow-x-auto">
-          <table class="w-full text-sm">
+          <!-- table-fixed: los anchos salen de <colgroup>, no del contenido; así ordenar o paginar no mueve las columnas -->
+          <table class="w-full min-w-[480px] table-fixed text-sm">
+            <colgroup>
+              @for (col of columns; track col.key) {
+                <col [class]="col.colCls" [style.width]="col.width" />
+              }
+              <col style="width: 44px" />
+            </colgroup>
             <thead>
               <tr class="bg-gray-50 border-b border-gray-200">
-                <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">ID</th>
-                <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Recurso</th>
-                <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider hidden lg:table-cell">Solicitante</th>
-                <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider hidden md:table-cell">Propósito</th>
-                <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider hidden lg:table-cell">Fecha / Hora</th>
-                <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Estado</th>
+                @for (col of columns; track col.key) {
+                  <th
+                    class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider"
+                    [class]="col.cls"
+                    [attr.aria-sort]="sortKey() === col.key ? (sortDir() === 'asc' ? 'ascending' : 'descending') : 'none'"
+                  >
+                    <button
+                      type="button"
+                      (click)="toggleSort(col.key)"
+                      [attr.data-sort]="col.key"
+                      [title]="sortTitle(col.key, col.label)"
+                      class="inline-flex max-w-full items-center gap-1 uppercase tracking-wider hover:text-gray-800 transition-colors"
+                      [class.text-gray-900]="sortKey() === col.key"
+                    >
+                      <span class="truncate">{{ col.label }}</span>
+                      <lucide-icon
+                        [img]="sortKey() !== col.key ? ArrowUpDown : sortDir() === 'asc' ? ArrowUp : ArrowDown"
+                        size="12"
+                        [class]="sortKey() === col.key ? 'text-[#5cb85c]' : 'text-gray-300'"
+                      />
+                    </button>
+                  </th>
+                }
                 <th class="px-4 py-3"></th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-              @for (b of filtered(); track b.id) {
+              @for (b of paged(); track b.id) {
                 <tr
                   (click)="toggleSelected(b)"
                   class="hover:bg-gray-50 cursor-pointer transition-colors"
                   [class.bg-blue-50]="selected()?.id === b.id"
                   [attr.aria-expanded]="selected()?.id === b.id"
                 >
+                  <!-- Cada texto se recorta con "…" (truncate) y el title muestra el texto completo al pasar el mouse -->
                   <td class="px-4 py-3">
-                    <span class="font-mono text-xs text-gray-500">#{{ b.id }}</span>
+                    <span class="block truncate font-mono text-xs text-gray-500" [title]="'#' + b.id">#{{ b.id }}</span>
                   </td>
                   <td class="px-4 py-3">
-                    <span class="font-medium text-gray-900">{{ b.resourceNombre || ('Recurso #' + b.resourceId) }}</span>
+                    <span class="block truncate font-medium text-gray-900" data-cell="resource" [title]="resourceName(b)">{{ resourceName(b) }}</span>
                   </td>
                   <td class="px-4 py-3 hidden lg:table-cell">
-                    <div class="text-gray-900 text-xs font-medium">{{ b.studentEmail }}</div>
+                    <span class="block min-w-0" data-cell="student" [title]="b.studentName ? b.studentName + ' · ' + b.studentEmail : b.studentEmail">
+                      @if (b.studentName) {
+                        <span class="block truncate text-gray-900 text-xs font-medium">{{ b.studentName }}</span>
+                        <span class="block truncate text-gray-400 text-[10px]">{{ b.studentEmail }}</span>
+                      } @else {
+                        <span class="block truncate text-gray-900 text-xs font-medium">{{ b.studentEmail }}</span>
+                      }
+                    </span>
                   </td>
-                  <td class="px-4 py-3 hidden md:table-cell text-gray-600 text-xs">{{ b.purpose }}</td>
+                  <td class="px-4 py-3 hidden md:table-cell">
+                    <span class="block truncate text-gray-600 text-xs" data-cell="purpose" [title]="b.purpose">{{ b.purpose }}</span>
+                  </td>
                   <td class="px-4 py-3 hidden lg:table-cell">
-                    <div class="text-gray-900 text-xs">{{ b.startTime | date: 'dd-MM-yyyy' }}</div>
-                    <div class="text-gray-400 text-[10px] font-mono">{{ b.startTime | date: 'HH:mm' }}–{{ b.endTime | date: 'HH:mm' }}</div>
+                    <div class="truncate text-gray-900 text-xs">{{ b.startTime | date: 'dd-MM-yyyy' }}</div>
+                    <div class="truncate text-gray-400 text-[10px] font-mono">{{ b.startTime | date: 'HH:mm' }}–{{ b.endTime | date: 'HH:mm' }}</div>
                   </td>
                   <td class="px-4 py-3">
-                    <span class="inline-block px-2.5 py-1 rounded-full text-[10px] font-bold" [class]="statusClass(b.status)">
+                    <span
+                      class="inline-block max-w-full truncate align-middle px-2.5 py-1 rounded-full text-[10px] font-bold"
+                      [class]="statusClass(b.status)"
+                      [title]="statusLabel(b.status)"
+                    >
                       {{ statusLabel(b.status) }}
                     </span>
                   </td>
@@ -452,12 +573,19 @@ export class NewReservationModalComponent {
                               <lucide-icon [img]="X" size="14" />
                             </button>
                           </div>
+                          <!-- En el detalle el texto se muestra completo (con salto de línea si es largo) -->
                           <div class="grid grid-cols-2 md:grid-cols-4 gap-6 mb-4">
-                            <div><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Recurso</p><p class="text-sm font-medium text-gray-800">{{ sel.resourceNombre || ('Recurso #' + sel.resourceId) }}</p></div>
-                            <div><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Solicitante</p><p class="text-sm font-medium text-gray-800">{{ sel.studentEmail }}</p></div>
-                            <div><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Propósito</p><p class="text-sm font-medium text-gray-800">{{ sel.purpose }}</p></div>
+                            <div class="min-w-0"><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Recurso</p><p class="text-sm font-medium text-gray-800 break-words">{{ resourceName(sel) }}</p></div>
+                            <div class="min-w-0"><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Solicitante</p>@if (sel.studentName) {<p class="text-sm font-medium text-gray-800 break-words">{{ sel.studentName }}</p>}<p class="text-xs text-gray-600 break-words">{{ sel.studentEmail }}</p></div>
+                            <div class="min-w-0"><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Propósito</p><p class="text-sm font-medium text-gray-800 break-words">{{ sel.purpose }}</p></div>
                             <div><p class="text-[10px] text-gray-400 uppercase font-semibold mb-0.5">Horario</p><p class="text-sm font-medium text-gray-800">{{ sel.startTime | date: 'dd-MM-yyyy HH:mm' }} – {{ sel.endTime | date: 'HH:mm' }}</p></div>
                           </div>
+
+                          @if (hasQr(sel.status)) {
+                            <button type="button" (click)="qrBooking.set(sel)" data-show-qr class="mb-3 px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-300 bg-white text-gray-700 hover:bg-gray-50">
+                              Ver QR
+                            </button>
+                          }
 
                           @if (statusError(); as err) {
                             <div class="text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2 mb-3">{{ err }}</div>
@@ -494,7 +622,70 @@ export class NewReservationModalComponent {
             <div class="py-12 text-center text-gray-400 text-sm">No hay reservas que coincidan con los filtros</div>
           }
         </div>
+
+        @if (filtered().length > 0) {
+          <nav
+            aria-label="Paginación de reservas"
+            class="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 px-4 py-3 text-xs text-gray-500"
+          >
+            <div class="flex items-center gap-2">
+              <label for="bookings-page-size">Filas por página</label>
+              <select
+                id="bookings-page-size"
+                [ngModel]="pageSize()"
+                (ngModelChange)="pageSize.set(+$event)"
+                class="border border-gray-200 rounded-md pl-2 pr-7 py-1 text-xs bg-white focus:outline-none focus:border-[#5cb85c]"
+              >
+                @for (n of pageSizes; track n) {
+                  <option [ngValue]="n">{{ n }}</option>
+                }
+              </select>
+              <span data-range>{{ rangeLabel() }}</span>
+            </div>
+
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                (click)="goToPage(currentPage() - 1)"
+                [disabled]="currentPage() === 1"
+                aria-label="Página anterior"
+                class="p-1.5 rounded-md hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <lucide-icon [img]="ChevronLeft" size="14" />
+              </button>
+              @for (p of pageButtons(); track $index) {
+                @if (p === null) {
+                  <span class="px-1.5 text-gray-400" aria-hidden="true">…</span>
+                } @else {
+                  <button
+                    type="button"
+                    (click)="goToPage(p)"
+                    [attr.aria-current]="p === currentPage() ? 'page' : null"
+                    [attr.aria-label]="'Página ' + p"
+                    class="min-w-[28px] h-7 px-2 rounded-md font-medium transition-colors"
+                    [class]="p === currentPage() ? 'bg-[#5cb85c] text-white' : 'text-gray-600 hover:bg-gray-100'"
+                  >
+                    {{ p }}
+                  </button>
+                }
+              }
+              <button
+                type="button"
+                (click)="goToPage(currentPage() + 1)"
+                [disabled]="currentPage() === totalPages()"
+                aria-label="Página siguiente"
+                class="p-1.5 rounded-md hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <lucide-icon [img]="ChevronRight" size="14" />
+              </button>
+            </div>
+          </nav>
+        }
       </div>
+
+      @if (qrBooking(); as q) {
+        <app-qr-modal [booking]="q" (dismissed)="qrBooking.set(null)" />
+      }
 
       <p class="text-xs text-gray-400 mt-3">Cada reserva sigue su flujo: Solicitada → Aprobada → En preparación → En uso → Devuelta, o se cancela cuando corresponde.</p>
     </div>
@@ -507,6 +698,10 @@ export class BookingsPageComponent {
   readonly Plus = Plus;
   readonly Search = Search;
   readonly Filter = Filter;
+  readonly ArrowUp = ArrowUp;
+  readonly ArrowDown = ArrowDown;
+  readonly ArrowUpDown = ArrowUpDown;
+  readonly ChevronLeft = ChevronLeft;
   readonly ChevronRight = ChevronRight;
   readonly X = X;
 
@@ -524,11 +719,32 @@ export class BookingsPageComponent {
   search = signal(this.route.snapshot.queryParamMap.get('q') ?? '');
   filterStatus = signal<BookingStatus | 'ALL'>('ALL');
   showModal = signal(false);
+  /** Datos con los que llega "Nueva reserva" desde el calendario. */
+  prefill = signal<ReservationPrefill | null>(prefillFrom(this.route.snapshot.queryParamMap));
+  qrBooking = signal<Booking | null>(null);
   selected = signal<Booking | null>(null);
   changingStatus = signal(false);
   statusError = signal<string | null>(null);
 
   allStatuses: BookingStatus[] = ALL_STATUSES;
+
+  constructor() {
+    if (this.prefill() && this.canCreateBooking()) this.showModal.set(true);
+  }
+
+  openModal(): void {
+    this.prefill.set(null);
+    this.showModal.set(true);
+  }
+
+  closeModal(): void {
+    this.showModal.set(false);
+    this.prefill.set(null);
+  }
+
+  hasQr(s: BookingStatus): boolean {
+    return QR_STATUSES.includes(s);
+  }
 
   statusLabel(s: BookingStatus): string {
     return STATUS_LABELS[s];
@@ -558,11 +774,103 @@ export class BookingsPageComponent {
       const matchSearch =
         id !== null
           ? b.id === id
-          : matchesText(term, b.resourceNombre, b.studentEmail);
+          : matchesText(term, b.resourceNombre, b.studentName, b.studentEmail);
       const matchStatus = status === 'ALL' || b.status === status;
       return matchSearch && matchStatus;
     });
   });
+
+  // --- Orden por columnas ---
+  /**
+   * Columnas con ancho fijo (width null = se reparte el espacio que sobra). cls oculta la celda en pantallas angostas
+   * y colCls oculta su <col>, para que una columna oculta no deje un hueco: en móvil quedan ID, Recurso y Estado.
+   */
+  readonly columns: { key: SortKey; label: string; cls: string; colCls: string; width: string | null }[] = [
+    { key: 'id', label: 'ID', cls: '', colCls: '', width: '84px' },
+    { key: 'resource', label: 'Recurso', cls: '', colCls: '', width: null },
+    { key: 'student', label: 'Solicitante', cls: 'hidden lg:table-cell', colCls: 'hidden lg:table-column', width: '22%' },
+    { key: 'purpose', label: 'Propósito', cls: 'hidden md:table-cell', colCls: 'hidden md:table-column', width: '22%' },
+    { key: 'start', label: 'Fecha / Hora', cls: 'hidden lg:table-cell', colCls: 'hidden lg:table-column', width: '140px' },
+    { key: 'status', label: 'Estado', cls: '', colCls: '', width: '140px' },
+  ];
+
+  resourceName(b: Booking): string {
+    return b.resourceNombre || `Recurso #${b.resourceId}`;
+  }
+  sortKey = signal<SortKey | null>(null);
+  sortDir = signal<'asc' | 'desc'>('asc');
+
+  /** Clic en un encabezado: ascendente → descendente → sin orden (el original). Otra columna parte en ascendente. */
+  toggleSort(key: SortKey): void {
+    if (this.sortKey() !== key) {
+      this.sortKey.set(key);
+      this.sortDir.set('asc');
+    } else if (this.sortDir() === 'asc') {
+      this.sortDir.set('desc');
+    } else {
+      this.sortKey.set(null);
+      this.sortDir.set('asc');
+    }
+  }
+
+  sortTitle(key: SortKey, label: string): string {
+    if (this.sortKey() !== key) return `Ordenar por ${label.toLowerCase()} (ascendente)`;
+    return this.sortDir() === 'asc' ? `Ordenar por ${label.toLowerCase()} (descendente)` : 'Quitar orden';
+  }
+
+  /** Lista filtrada y ordenada. Ante empate, por ID, así el orden es estable entre recargas. */
+  sorted = computed<Booking[]>(() => {
+    const key = this.sortKey();
+    const list = this.filtered();
+    if (!key) return list;
+    const dir = this.sortDir() === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => (compareBookings(a, b, key) || a.id - b.id) * dir);
+  });
+
+  // --- Paginación ---
+  readonly pageSizes = [5, 10, 25] as const;
+  pageSize = signal<number>(10);
+  /** Vuelve a la página 1 cada vez que cambian la búsqueda, el filtro, el orden o el tamaño de página. */
+  page = linkedSignal<unknown, number>({
+    source: () => [this.search(), this.filterStatus(), this.pageSize(), this.sortKey(), this.sortDir()],
+    computation: () => 1,
+  });
+
+  totalPages = computed(() => Math.max(1, Math.ceil(this.filtered().length / this.pageSize())));
+  /** La página pedida, acotada: si la lista se achica (p. ej. al recargar) no queda en una página vacía. */
+  currentPage = computed(() => Math.min(Math.max(1, this.page()), this.totalPages()));
+
+  paged = computed(() => {
+    const start = (this.currentPage() - 1) * this.pageSize();
+    return this.sorted().slice(start, start + this.pageSize());
+  });
+
+  rangeLabel = computed(() => {
+    const total = this.filtered().length;
+    const start = (this.currentPage() - 1) * this.pageSize() + 1;
+    const end = Math.min(start + this.pageSize() - 1, total);
+    return `${start}–${end} de ${total}`;
+  });
+
+  /** Botones de página: primera, última y las vecinas de la actual; null = "…". Ej.: 1 … 4 5 6 … 29 */
+  pageButtons = computed<(number | null)[]>(() => {
+    const total = this.totalPages();
+    const cur = this.currentPage();
+    const wanted = new Set([1, total, cur - 1, cur, cur + 1].filter((p) => p >= 1 && p <= total));
+    const sorted = [...wanted].sort((a, b) => a - b);
+    const out: (number | null)[] = [];
+    sorted.forEach((p, i) => {
+      if (i > 0 && p - sorted[i - 1] === 2) out.push(p - 1); // un solo número escondido: se muestra en vez de "…"
+      else if (i > 0 && p - sorted[i - 1] > 2) out.push(null);
+      out.push(p);
+    });
+    return out;
+  });
+
+  goToPage(p: number): void {
+    this.page.set(Math.min(Math.max(1, p), this.totalPages()));
+    this.selected.set(null);
+  }
 
   toggleStatusFilter(s: BookingStatus): void {
     this.filterStatus.update((cur) => (cur === s ? 'ALL' : s));
@@ -576,7 +884,7 @@ export class BookingsPageComponent {
   onSaved(payload: CreateBookingRequest): void {
     this.dataService.createBooking(payload).subscribe({
       next: () => {
-        this.showModal.set(false);
+        this.closeModal();
         this.dataService.refreshBookings();
         this.toast.success('Reserva solicitada.');
       },
@@ -595,13 +903,22 @@ export class BookingsPageComponent {
       next: (updated) => {
         this.changingStatus.set(false);
         this.selected.set(updated);
+        const t = STATUS_TOAST[updated?.status ?? status];
+        const name = updated ? ` (${this.resourceName(updated)})` : '';
+        const message = `La reserva #${id}${name} ${t.text}.`;
+        // Cancelar no es un error, pero tampoco una buena noticia: se avisa en ámbar, no en verde
+        if (t.tone === 'warning') {
+          this.toast.warning(message, { icon: t.icon, iconColor: t.iconColor });
+        } else {
+          this.toast.success(message, { icon: t.icon, iconColor: t.iconColor });
+        }
       },
       error: (err) => {
         this.changingStatus.set(false);
         console.error('Error al actualizar estado:', err);
-        this.statusError.set(
-          err?.error?.message || 'No se pudo cambiar el estado de la reserva.'
-        );
+        const msg = err?.error?.message || 'No se pudo cambiar el estado de la reserva.';
+        this.statusError.set(msg);
+        this.toast.error(`Reserva #${id}: ${msg}`);
       },
     });
   }

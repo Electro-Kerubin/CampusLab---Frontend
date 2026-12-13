@@ -6,7 +6,9 @@ import { DataService } from '../services/data.service';
 import { AuthService } from '../services/auth.service';
 import { ToastService } from '../services/toast.service';
 import { labIcon, resourceIcon } from '../shared/resource-icons';
+import { AdjustStockModalComponent } from '../components/adjust-stock-modal.component';
 import {
+  CatalogResource,
   CatalogTab,
   ResourceType,
   ResourceStatus,
@@ -14,6 +16,7 @@ import {
   RESOURCE_STATUS_CLASSES,
   LabRequest,
   CreateResourceRequest,
+  StockAdjustRequest,
 } from '../models';
 import {
   LucideAngularModule,
@@ -25,7 +28,8 @@ import {
   Package,
   X,
 } from 'lucide-angular';
-import { matchesText } from '../shared/text-search';
+import { matchesText, resourceLabel } from '../shared/text-search';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 const TAB_RESOURCE_TYPE: Record<Exclude<CatalogTab, 'labs'>, ResourceType> = {
   equipment: 'EQUIPO',
@@ -247,7 +251,14 @@ export class NewResourceModalComponent {
 @Component({
   selector: 'app-catalog-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, LucideAngularModule, NewLabModalComponent, NewResourceModalComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    LucideAngularModule,
+    NewLabModalComponent,
+    NewResourceModalComponent,
+    AdjustStockModalComponent,
+  ],
   template: `
     <div class="p-4 sm:p-8">
       @if (showLabModal()) {
@@ -258,6 +269,14 @@ export class NewResourceModalComponent {
           [resourceType]="activeResourceType()"
           (close)="showResourceModal.set(false)"
           (saved)="onResourceSaved($event)"
+        />
+      }
+      @if (adjustTarget(); as target) {
+        <app-adjust-stock-modal
+          [resource]="target"
+          [submitting]="adjusting()"
+          (dismissed)="closeAdjustStock()"
+          (confirm)="onAdjustStock(target, $event)"
         />
       }
 
@@ -379,7 +398,7 @@ export class NewResourceModalComponent {
                     </td>
                     <td class="px-4 py-3">
                       @if (canAdjustStock()) {
-                        <button (click)="promptAdjustStock(eq.id, eq.name)" class="text-xs text-[#5cb85c] hover:text-[#449d44] font-medium">Ajustar stock</button>
+                        <button (click)="openAdjustStock(eq)" class="text-xs text-[#5cb85c] hover:text-[#449d44] font-medium">Ajustar stock</button>
                       }
                     </td>
                   </tr>
@@ -433,7 +452,7 @@ export class NewResourceModalComponent {
                     </td>
                     <td class="px-4 py-3">
                       @if (canAdjustStock()) {
-                        <button (click)="promptAdjustStock(sup.id, sup.name)" class="text-xs text-[#5cb85c] hover:text-[#449d44] font-medium">Ajustar stock</button>
+                        <button (click)="openAdjustStock(sup)" class="text-xs text-[#5cb85c] hover:text-[#449d44] font-medium">Ajustar stock</button>
                       }
                     </td>
                   </tr>
@@ -477,7 +496,16 @@ export class CatalogPageComponent {
 
   tab = signal<CatalogTab>('labs');
   private route = inject(ActivatedRoute);
-  search = signal(this.route.snapshot.queryParamMap.get('q') ?? '');
+  search = signal('');
+
+  constructor() {
+    // ?tab= y ?q= llegan de las alertas y del buscador de arriba, también con esta pantalla ya abierta
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
+      const tab = params.get('tab');
+      if (tab === 'labs' || tab === 'equipment' || tab === 'supplies') this.tab.set(tab);
+      this.search.set(params.get('q') ?? '');
+    });
+  }
   showLabModal = signal(false);
   showResourceModal = signal(false);
   actionError = signal<string | null>(null);
@@ -502,12 +530,12 @@ export class CatalogPageComponent {
 
   filteredEquipment = computed(() => {
     const term = this.search();
-    return this.dataService.equipment().filter((e) => matchesText(term, e.name, e.labName));
+    return this.dataService.equipment().filter((e) => matchesText(term, e.name, e.labName, resourceLabel(e)));
   });
 
   filteredSupplies = computed(() => {
     const term = this.search();
-    return this.dataService.supplies().filter((s) => matchesText(term, s.name, s.labName));
+    return this.dataService.supplies().filter((s) => matchesText(term, s.name, s.labName, resourceLabel(s)));
   });
 
   resourceCountForLab(labId: number): number {
@@ -574,24 +602,38 @@ export class CatalogPageComponent {
     });
   }
 
-  promptAdjustStock(id: number, name: string): void {
+  // --- Ajustar stock (modal) ---
+  /** Recurso cuyo stock se está ajustando; null = modal cerrado. */
+  adjustTarget = signal<CatalogResource | null>(null);
+  adjusting = signal(false);
+
+  openAdjustStock(resource: CatalogResource): void {
     this.actionError.set(null);
-    const input = window.prompt(
-      `Ajustar stock de "${name}"\nIngresa la cantidad a sumar (positivo) o restar (negativo):`,
-      '0'
-    );
-    if (input === null) return;
+    this.adjustTarget.set(resource);
+  }
 
-    const delta = Number(input);
-    if (!Number.isFinite(delta) || delta === 0) {
-      this.actionError.set('Ingresa un número distinto de 0.');
-      return;
-    }
+  closeAdjustStock(): void {
+    if (!this.adjusting()) this.adjustTarget.set(null);
+  }
 
-    this.dataService.adjustStock(id, { delta }).subscribe({
+  /** Envía el ajuste. Si falla, el modal queda abierto para corregir y el motivo llega en un toast. */
+  onAdjustStock(resource: CatalogResource, request: StockAdjustRequest): void {
+    const { delta } = request;
+    const before = resource.quantityAvailable ?? 0;
+    const unit = resource.unitOfMeasure ? ` ${resource.unitOfMeasure}` : '';
+    this.adjusting.set(true);
+    this.dataService.adjustStock(resource.id, request).subscribe({
+      next: (updated) => {
+        this.adjusting.set(false);
+        this.adjustTarget.set(null);
+        const after = updated?.quantityAvailable ?? before + delta;
+        const verb = delta > 0 ? `Se sumaron ${delta}` : `Se restaron ${-delta}`;
+        this.toast.success(`${verb}${unit} a «${resource.name}». Disponible: ${before} → ${after}.`);
+      },
       error: (err) => {
+        this.adjusting.set(false);
         console.error('Error al ajustar stock:', err);
-        this.actionError.set(err?.error?.message || 'No se pudo ajustar el stock.');
+        this.toast.error(`No se pudo ajustar el stock: ${err?.error?.message || 'intenta de nuevo.'}`);
       },
     });
   }

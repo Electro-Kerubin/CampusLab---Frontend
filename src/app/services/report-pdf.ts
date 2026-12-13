@@ -2,6 +2,8 @@ import type { jsPDF } from 'jspdf';
 
 export interface ReportPdfInput {
   generatedAt: Date;
+  /** Período filtrado, p. ej. "Últimos 7 días (05-12-2026 al 11-12-2026)". */
+  period?: string;
   kpis: { label: string; value: string }[];
   /** Gráficos de Chart.js como imagen PNG (canvas.toDataURL) y su proporción ancho/alto. */
   charts: { title: string; subtitle?: string; image: string; aspect: number }[];
@@ -47,6 +49,11 @@ export function buildReportPdf(JsPdf: typeof jsPDF, input: ReportPdfInput): jsPD
   doc.text('CampusLab — Reportería & Analítica', MARGIN, y + 8);
   doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(107, 114, 128);
   doc.text(`Generado el ${input.generatedAt.toLocaleString('es-CL', { dateStyle: 'long', timeStyle: 'short' })}`, MARGIN, y + 14);
+  if (input.period) {
+    doc.setFont('helvetica', 'bold').setTextColor(55, 65, 81);
+    doc.text(`Período: ${input.period}`, MARGIN, y + 19);
+    y += 5;
+  }
   y += 22;
 
   // KPIs en tarjetas
@@ -75,7 +82,10 @@ export function buildReportPdf(JsPdf: typeof jsPDF, input: ReportPdfInput): jsPD
   }
 
   // Recursos más usados: barras horizontales
-  sectionTitle('Recursos más usados', 'últimos 7 días');
+  sectionTitle('Recursos más usados', input.period);
+  doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(156, 163, 175);
+  doc.text('Unidades usadas: cada reserva cuenta una vez, al pasar a En Uso', MARGIN, y);
+  y += 4;
   if (!input.topResources.length) {
     doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(156, 163, 175).text('Sin datos', MARGIN, y + 4);
     y += 10;
@@ -95,24 +105,37 @@ export function buildReportPdf(JsPdf: typeof jsPDF, input: ReportPdfInput): jsPD
     y += GAP - 3;
   }
 
-  // Distribución de estados: tabla con color, cantidad y porcentaje
-  sectionTitle('Distribución de estados', 'todas las reservas');
+  // Distribución de estados: dona dibujada en el PDF con el % en cada segmento y leyenda con cantidad y %
+  sectionTitle('Distribución de estados', input.period);
   const total = input.statusDistribution.reduce((s, e) => s + e.value, 0);
   if (!total) {
     doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(156, 163, 175).text('Sin reservas', MARGIN, y + 4);
   } else {
-    input.statusDistribution.forEach((e) => {
-      ensureSpace(7);
-      doc.setFillColor(e.color).circle(MARGIN + 2, y + 2.8, 1.8, 'F');
-      doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(55, 65, 81).text(e.label, MARGIN + 7, y + 4);
-      doc.setFont('helvetica', 'bold').text(`${e.value}`, MARGIN + 80, y + 4, { align: 'right' });
-      doc.setFont('helvetica', 'normal').setTextColor(107, 114, 128);
-      doc.text(`${Math.round((e.value / total) * 100)}%`, MARGIN + 100, y + 4, { align: 'right' });
-      y += 6.5;
+    const rows = input.statusDistribution.filter((e) => e.value > 0);
+    const legendH = (rows.length + 1) * 6.5 + 4;
+    const chartH = Math.max(2 * DONUT_R + 6, legendH);
+    ensureSpace(chartH);
+    const cx = MARGIN + DONUT_R + 3;
+    const cy = y + chartH / 2;
+    drawDonut(doc, cx, cy, rows, total);
+
+    // Leyenda a la derecha de la dona
+    const lx = MARGIN + 2 * DONUT_R + 18;
+    const colCount = lx + 62;
+    const colPct = lx + 84;
+    let ly = cy - legendH / 2 + 4;
+    rows.forEach((e) => {
+      doc.setFillColor(e.color).roundedRect(lx, ly - 2.9, 3.6, 3.6, 0.6, 0.6, 'F');
+      doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(55, 65, 81).text(e.label, lx + 6, ly);
+      doc.setFont('helvetica', 'bold').text(`${e.value}`, colCount, ly, { align: 'right' });
+      doc.setFont('helvetica', 'normal').setTextColor(107, 114, 128).text(percent(e.value, total), colPct, ly, { align: 'right' });
+      ly += 6.5;
     });
-    doc.setDrawColor(229, 231, 235).line(MARGIN, y, MARGIN + 100, y);
-    doc.setFont('helvetica', 'bold').setTextColor(17, 24, 39).text('Total', MARGIN + 7, y + 5);
-    doc.text(`${total}`, MARGIN + 80, y + 5, { align: 'right' });
+    doc.setDrawColor(229, 231, 235).line(lx, ly - 3.5, colPct, ly - 3.5);
+    doc.setFont('helvetica', 'bold').setTextColor(17, 24, 39).text('Total', lx + 6, ly + 1);
+    doc.text(`${total}`, colCount, ly + 1, { align: 'right' });
+    doc.text('100%', colPct, ly + 1, { align: 'right' });
+    y += chartH + GAP;
   }
 
   // Pie de página con numeración
@@ -124,4 +147,68 @@ export function buildReportPdf(JsPdf: typeof jsPDF, input: ReportPdfInput): jsPD
     doc.text(`Página ${p} de ${pages}`, pageW - MARGIN, pageH - 7, { align: 'right' });
   }
   return doc;
+}
+
+const DONUT_R = 26;
+const DONUT_INNER = 0.55;
+
+function percent(value: number, total: number): string {
+  const pct = (value / total) * 100;
+  return `${pct < 10 && pct % 1 !== 0 ? pct.toFixed(1).replace('.', ',') : Math.round(pct)}%`;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.replace('#', '');
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  const n = parseInt(full, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/**
+ * Dona vectorial: cada segmento es un polígono (arco exterior + arco interior) relleno con su color. Empieza arriba y
+ * avanza en sentido horario, igual que Chart.js. El porcentaje va centrado en el segmento si cabe (>= 5 %).
+ */
+function drawDonut(
+  doc: jsPDF,
+  cx: number,
+  cy: number,
+  rows: { label: string; value: number; color: string }[],
+  total: number
+): void {
+  const rOut = DONUT_R;
+  const rIn = DONUT_R * DONUT_INNER;
+  let angle = -Math.PI / 2;
+  for (const e of rows) {
+    const sweep = (e.value / total) * Math.PI * 2;
+    const steps = Math.max(2, Math.ceil(sweep / (Math.PI / 60)));
+    const pts: [number, number][] = [];
+    for (let i = 0; i <= steps; i++) {
+      const a = angle + (sweep * i) / steps;
+      pts.push([cx + rOut * Math.cos(a), cy + rOut * Math.sin(a)]);
+    }
+    for (let i = steps; i >= 0; i--) {
+      const a = angle + (sweep * i) / steps;
+      pts.push([cx + rIn * Math.cos(a), cy + rIn * Math.sin(a)]);
+    }
+    const deltas = pts.slice(1).map(([x, yy], i) => [x - pts[i][0], yy - pts[i][1]]);
+    doc.setFillColor(e.color).setDrawColor(255, 255, 255).setLineWidth(0.6);
+    doc.lines(deltas, pts[0][0], pts[0][1], [1, 1], 'FD', true);
+
+    if (e.value / total >= 0.05) {
+      const mid = angle + sweep / 2;
+      const rText = (rOut + rIn) / 2;
+      const [r, g, b] = hexToRgb(e.color);
+      // Texto oscuro sobre colores claros (amarillo, celeste), blanco sobre el resto
+      const light = 0.299 * r + 0.587 * g + 0.114 * b > 170;
+      doc.setFont('helvetica', 'bold').setFontSize(7.5);
+      if (light) doc.setTextColor(31, 41, 55);
+      else doc.setTextColor(255, 255, 255);
+      doc.text(percent(e.value, total), cx + rText * Math.cos(mid), cy + rText * Math.sin(mid) + 1.2, { align: 'center' });
+    }
+    angle += sweep;
+  }
+  doc.setLineWidth(0.2);
+  // Total al centro
+  doc.setFont('helvetica', 'bold').setFontSize(13).setTextColor(17, 24, 39).text(`${total}`, cx, cy + 1, { align: 'center' });
+  doc.setFont('helvetica', 'normal').setFontSize(7).setTextColor(107, 114, 128).text('reservas', cx, cy + 5, { align: 'center' });
 }
