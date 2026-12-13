@@ -89,20 +89,51 @@ describe('DashboardPageComponent', () => {
     expect(text()).toContain('1 reserva(s) en este estado ahora');
   });
 
-  it('arma los gráficos a partir de los datos de reportería', () => {
+  it('ocupación de hoy: sin reservas de hoy muestra un aviso en vez del gráfico', () => {
     create(['ADMIN']);
-    data.usageByHour.set([{ h: '08', impresoras: 1, microscopios: 2, pcs: 3, labs: 4 }]);
-    data.equipmentStatus.set([{ name: 'Microscopios', ocupado: 40, disponible: 50, mantenimiento: 10 }]);
+    expect(text()).toContain('No hay reservas para hoy');
+  });
+
+  it('ocupación de hoy: apila por estado y cambia apenas cambia el estado de una reserva', () => {
+    create(['ADMIN']);
+    const today = new Date();
+    const at = (h: number, m = 0) =>
+      `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`;
+    data.bookings.set([
+      { ...booking(1, 'APROBADA'), startTime: at(10, 30), endTime: at(12) },
+      { ...booking(2, 'CANCELADA'), startTime: at(10), endTime: at(11) },
+    ]);
     fixture.detectChanges();
 
-    const lab = fixture.componentInstance.labUsageChartData();
-    expect(lab.labels).toEqual(['08']);
-    expect(lab.datasets.map((d) => d.data)).toEqual([[4], [1], [2], [3]]);
+    const c = fixture.componentInstance;
+    const series = (label: string) => c.occupancyChartData().datasets.find((d) => d.label === label)!.data;
+    const i10 = c.occupancy().hours.indexOf(10);
+    expect(text()).toContain('1 reserva(s) hoy');
+    expect(series('Aprobadas / en preparación')[i10]).toBe(1);
+    expect(series('Aprobadas / en preparación')[i10 + 1]).toBe(1);
+    expect(series('En uso')[i10]).toBe(0);
+
+    // Pasa a EN_USO (como hace la pantalla de reservas al cambiar el estado)
+    data.bookings.update((bs) => bs.map((b) => (b.id === 1 ? { ...b, status: 'EN_USO' } : b)));
+    expect(series('En uso')[i10]).toBe(1);
+    expect(series('Aprobadas / en preparación')[i10]).toBe(0);
+    expect(c.occupancyChartData().datasets.map((d) => d.label)).toEqual([
+      'Devueltas', 'En uso', 'Aprobadas / en preparación', 'Solicitadas (por aprobar)',
+    ]);
+  });
+
+  it('estado de equipos: las cantidades se muestran como % de cada categoría', () => {
+    create(['ADMIN']);
+    data.equipmentStatus.set([
+      { name: 'Microscopía', ocupado: 1, disponible: 3, mantenimiento: 0 },
+      { name: 'Sin equipos', ocupado: 0, disponible: 0, mantenimiento: 0 },
+    ]);
+    fixture.detectChanges();
 
     const eq = fixture.componentInstance.equipmentChartData();
-    expect(eq.labels).toEqual(['Microscopios']);
-    expect(eq.datasets.map((d) => d.data)).toEqual([[40], [50], [10]]);
-    expect((fixture.nativeElement as HTMLElement).querySelectorAll('canvas').length).toBe(2);
+    expect(eq.labels).toEqual(['Microscopía', 'Sin equipos']);
+    expect(eq.datasets.map((d) => d.data)).toEqual([[25, 0], [75, 0], [0, 0]]);
+    expect(fixture.componentInstance.equipmentPct()[0].total).toBe(4);
   });
 
   describe('sección de mensajería (DLQ)', () => {

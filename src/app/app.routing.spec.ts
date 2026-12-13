@@ -160,10 +160,10 @@ describe('Al abrir la aplicación', () => {
 
   describe('pantallas protegidas por rol (también escribiendo la URL)', () => {
     const cases: [string, string[], string[]][] = [
-      ['ADMIN', ['/dashboard', '/bookings', '/catalog', '/reports', '/audit'], []],
-      ['TECNICO', ['/dashboard', '/bookings', '/catalog'], ['/reports', '/audit']],
-      ['ESTUDIANTE', ['/dashboard', '/bookings'], ['/catalog', '/reports', '/audit']],
-      ['AUDITOR', ['/dashboard', '/audit'], ['/bookings', '/catalog', '/reports']],
+      ['ADMIN', ['/dashboard', '/bookings', '/calendar', '/scan', '/scan/5', '/catalog', '/reports', '/audit'], []],
+      ['TECNICO', ['/dashboard', '/bookings', '/calendar', '/scan', '/scan/5', '/catalog'], ['/reports', '/audit']],
+      ['ESTUDIANTE', ['/dashboard', '/bookings'], ['/calendar', '/scan', '/scan/5', '/catalog', '/reports', '/audit']],
+      ['AUDITOR', ['/dashboard', '/audit'], ['/bookings', '/calendar', '/scan', '/scan/5', '/catalog', '/reports']],
     ];
 
     for (const [role, allowed, denied] of cases) {

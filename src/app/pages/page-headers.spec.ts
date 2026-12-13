@@ -59,7 +59,7 @@ describe('Encabezados de las páginas', () => {
     expect(texto).not.toContain('Si Kafka no está corriendo');
     expect(texto).not.toContain('⚠️');
     expect(root.querySelector('.bg-amber-50')).toBeNull();
-    expect(texto).toContain('Sin datos en las últimas 24h');
+    expect(texto).toContain('Sin datos en el período');
   });
 });
 

@@ -12,10 +12,10 @@ import {
   LabRequest,
   CreateResourceRequest,
   StockAdjustRequest,
+  StockMovement,
   AuditEvent,
   CreateBookingRequest,
   UpdateBookingStatusRequest,
-  UsageByHour,
   EquipmentStatusSummary,
   BookingHourlyMetric,
   CycleTime,
@@ -27,6 +27,18 @@ import {
   BookingStatus,
   ALL_STATUSES,
 } from '../models';
+import {
+  HOURLY_MAX_DAYS,
+  ReportRange,
+  daysOf,
+  isInRange,
+  presetRange,
+  rangeDays,
+  toIsoDate,
+} from '../shared/report-range';
+
+/** Máximo de eventos que ms-audit entrega en una consulta (sin pedirlo, el BFF solo trae 200). */
+export const AUDIT_LIMIT = 1000;
 
 @Injectable({ providedIn: 'root' })
 export class DataService {
@@ -40,19 +52,23 @@ export class DataService {
   readonly categories = signal<Category[]>([]);
   readonly auditEvents = signal<AuditEvent[]>([]);
   readonly auditUnavailable = signal(false);
-  readonly usageByHour = signal<UsageByHour[]>([]);
+  private auditRequest = 0;
   readonly equipmentStatus = signal<EquipmentStatusSummary[]>([]);
+  /**
+   * Rango de fechas de Reportería. Las tres consultas a ms-campuslab-report (kpis, top-resources y cycle-time) se
+   * piden con ?from&to, y la distribución de estados y las tasas usan las reservas creadas en el rango.
+   */
+  readonly reportRange = signal<ReportRange>(presetRange('7d'));
+  /** GET /api/report/kpis (ms-campuslab-report) — reservas solicitadas por laboratorio y hora en el rango. */
   readonly hourlyMetrics = signal<BookingHourlyMetric[]>([]);
-  /** GET /api/report/cycle-time (ms-campuslab-report) — tiempo de ciclo últimos 7 días (tópico Kafka audit.timeline). null = aún no cargó. */
+  /** GET /api/report/cycle-time (ms-campuslab-report) — tiempo de ciclo en el rango (tópico Kafka audit.timeline). null = aún no cargó. */
   readonly cycleTime = signal<CycleTime | null>(null);
-  /** GET /api/report/top-resources (ms-campuslab-report) — uso de recursos últimos 7 días. */
+  /** GET /api/report/top-resources (ms-campuslab-report) — uso de recursos en el rango. */
   readonly resourceUsage = signal<ResourceUsageMetric[]>([]);
   readonly dlqStatus = signal<DlqStatus | null>(null);
 
   readonly loading = signal(false);
   readonly usingFallback = signal(false);
-
-  readonly ranges = ['Últimas 24h', 'Últimos 7 días', 'Este mes', 'Último trimestre'];
 
   constructor() {
     this.reloadAll();
@@ -65,7 +81,6 @@ export class DataService {
     this.loadResources();
     this.loadCategories();
     this.loadAuditEvents();
-    this.loadUsageByHour();
     this.loadEquipmentStatus();
     this.loadHourlyMetrics();
     this.loadCycleTime();
@@ -86,6 +101,11 @@ export class DataService {
         this.bookings.set(data);
         this.loading.set(false);
       });
+  }
+
+  /** Una reserva recién leída del servidor (pantalla de escaneo). */
+  getBooking(id: number): Observable<Booking> {
+    return this.http.get<Booking>(`${this.api}/bookings/${id}`);
   }
 
   createBooking(payload: CreateBookingRequest): Observable<Booking> {
@@ -133,6 +153,10 @@ export class DataService {
       .pipe(tap((created) => this.resources.update((cur) => [created, ...cur])));
   }
 
+  stockMovements(id: number): Observable<StockMovement[]> {
+    return this.http.get<StockMovement[]>(`${this.api}/catalog/resources/${id}/movements`);
+  }
+
   adjustStock(id: number, payload: StockAdjustRequest): Observable<CatalogResource> {
     return this.http
       .put<CatalogResource>(`${this.api}/catalog/resources/${id}/stock`, payload)
@@ -159,28 +183,25 @@ export class DataService {
     if (!this.auth.hasAnyRole(...SCREEN_ROLES.audit)) return;
     const qs = new URLSearchParams(
       Object.fromEntries(
-        Object.entries(filters ?? {}).filter(([, v]) => !!v)
+        Object.entries({ ...filters, limit: String(AUDIT_LIMIT) }).filter(([, v]) => !!v)
       ) as Record<string, string>
     ).toString();
-    const suffix = qs ? `?${qs}` : '';
+    const suffix = `?${qs}`;
+    // Solo vale la última consulta: la carga inicial sin fechas no debe pisar el período que pide la pantalla
+    const request = ++this.auditRequest;
     this.auditUnavailable.set(false);
     this.http
       .get<AuditEvent[]>(`${this.api}/audit${suffix}`)
       .pipe(
         catchError((err) => {
           console.error('[CampusLab] No se pudo cargar la auditoría:', err);
-          this.auditUnavailable.set(true);
+          if (request === this.auditRequest) this.auditUnavailable.set(true);
           return of<AuditEvent[]>([]);
         })
       )
-      .subscribe((data) => this.auditEvents.set(data));
-  }
-
-  loadUsageByHour(): void {
-    this.http
-      .get<UsageByHour[]>(`${this.api}/report/usage-by-hour`)
-      .pipe(catchError(() => this.fallback('report/usage-by-hour', SEED_USAGE_BY_HOUR)))
-      .subscribe((data) => this.usageByHour.set(data));
+      .subscribe((data) => {
+        if (request === this.auditRequest) this.auditEvents.set(data);
+      });
   }
 
   loadEquipmentStatus(): void {
@@ -190,30 +211,53 @@ export class DataService {
       .subscribe((data) => this.equipmentStatus.set(data));
   }
 
+  /** Cambia el rango de Reportería y vuelve a pedir las métricas de ms-campuslab-report. */
+  setReportRange(range: ReportRange): void {
+    this.reportRange.set(range);
+    this.loadHourlyMetrics();
+    this.loadCycleTime();
+    this.loadResourceUsage();
+  }
+
+  /** ?from&to del rango actual. Junto con el rango se devuelve para descartar respuestas de un rango anterior. */
+  private reportQuery(): { range: ReportRange; params: { from: string; to: string } } {
+    const range = this.reportRange();
+    return { range, params: { from: range.from, to: range.to } };
+  }
+
   loadHourlyMetrics(): void {
+    const { range, params } = this.reportQuery();
     this.http
-      .get<BookingHourlyMetric[]>(`${this.api}/report/kpis`)
+      .get<BookingHourlyMetric[]>(`${this.api}/report/kpis`, { params })
       .pipe(catchError(() => this.fallback('report/kpis', [])))
-      .subscribe((data) => this.hourlyMetrics.set(data));
+      .subscribe((data) => {
+        if (this.reportRange() === range) this.hourlyMetrics.set(data.map(normalizeHourlyMetric));
+      });
   }
 
   /**
-   * Tiempo de ciclo (últimos 7 días) desde ms-campuslab-report, calculado con el tópico Kafka audit.timeline.
+   * Tiempo de ciclo del rango desde ms-campuslab-report, calculado con el tópico Kafka audit.timeline.
    * Como los demás KPIs de Kafka, si falla NO cae en datos semilla: queda en null y la tarjeta muestra 0.
    */
   loadCycleTime(): void {
+    const { range, params } = this.reportQuery();
     this.http
-      .get<CycleTime>(`${this.api}/report/cycle-time`)
+      .get<CycleTime>(`${this.api}/report/cycle-time`, { params })
       .pipe(catchError(() => this.fallback<CycleTime | null>('report/cycle-time', null)))
-      .subscribe((data) => this.cycleTime.set(data));
+      .subscribe((data) => {
+        if (this.reportRange() === range) this.cycleTime.set(data);
+      });
   }
 
-  /** Uso de recursos (últimos 7 días) desde ms-campuslab-report. Mismo caso que arriba. */
+  /** Uso de recursos del rango desde ms-campuslab-report. Mismo caso que arriba. */
   loadResourceUsage(): void {
+    const { range, params } = this.reportQuery();
     this.http
-      .get<ResourceUsageMetric[]>(`${this.api}/report/top-resources`)
+      .get<ResourceUsageMetric[]>(`${this.api}/report/top-resources`, { params })
       .pipe(catchError(() => this.fallback('report/top-resources', [])))
-      .subscribe((data) => this.resourceUsage.set(data));
+      .subscribe((data) => {
+        if (this.reportRange() === range) this.resourceUsage.set(data);
+      });
   }
 
   loadDlqStatus(): void {
@@ -223,19 +267,80 @@ export class DataService {
       .subscribe((data) => this.dlqStatus.set(data));
   }
 
+  /**
+   * Top 10 de recursos del rango. ms-report entrega una fila por recurso y DÍA, así que se suman por recurso:
+   * si no, un mismo recurso aparecía varias veces en el ranking.
+   */
   readonly topResourcesView = computed(() => {
     const resourcesById = new Map(this.resources().map((r) => [r.id, r]));
-    return this.resourceUsage()
-      .slice()
-      .sort((a, b) => b.usageCount - a.usageCount)
-      .map((u) => ({
-        name: resourcesById.get(u.resourceId)?.name ?? `Recurso #${u.resourceId}`,
-        usos: u.usageCount,
+    const totals = new Map<number, number>();
+    for (const u of this.resourceUsage()) {
+      totals.set(u.resourceId, (totals.get(u.resourceId) ?? 0) + u.usageCount);
+    }
+    return [...totals.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([resourceId, usos]) => ({
+        name: resourcesById.get(resourceId)?.name ?? `Recurso #${resourceId}`,
+        usos,
       }));
   });
 
+  /**
+   * Serie de los gráficos de Reportería: reservas solicitadas y ciclo promedio de TODOS los laboratorios, por hora si
+   * el rango es corto (hasta {@link HOURLY_MAX_DAYS} días) o por día si es más largo. Incluye las horas o días sin
+   * reservas (en 0) para que el eje muestre el rango completo. ms-report entrega una fila por laboratorio y hora.
+   */
+  readonly reportSeries = computed(() => {
+    const range = this.reportRange();
+    const days = rangeDays(range);
+    const granularity: 'hour' | 'day' = days <= HOURLY_MAX_DAYS ? 'hour' : 'day';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const keyOf = (d: Date) => (granularity === 'hour' ? `${toIsoDate(d)}T${pad(d.getHours())}` : toIsoDate(d));
+
+    const buckets = new Map<string, { bookings: number; cycles: number[] }>();
+    for (const day of daysOf(range)) {
+      if (granularity === 'hour') {
+        for (let h = 0; h < 24; h++) buckets.set(`${day}T${pad(h)}`, { bookings: 0, cycles: [] });
+      } else {
+        buckets.set(day, { bookings: 0, cycles: [] });
+      }
+    }
+    for (const m of this.hourlyMetrics()) {
+      const d = new Date(m.bucketHour);
+      if (isNaN(d.getTime())) continue;
+      const acc = buckets.get(keyOf(d));
+      if (!acc) continue; // fuera del rango
+      acc.bookings += Number(m.bookingsCount) || 0;
+      const cycle = toNumberOrNull(m.avgCycleMinutes);
+      if (cycle != null) acc.cycles.push(cycle);
+    }
+
+    const label = (key: string) => {
+      const [, month, day] = key.slice(0, 10).split('-');
+      if (granularity === 'day') return `${day}-${month}`;
+      const hour = `${key.slice(11)}:00`;
+      return days > 1 ? `${day}-${month} ${hour}` : hour;
+    };
+    return {
+      granularity,
+      points: [...buckets.entries()].map(([key, { bookings, cycles }]) => ({
+        key,
+        label: label(key),
+        bookingsCount: bookings,
+        avgCycleMinutes: cycles.length ? Math.round(cycles.reduce((sum, c) => sum + c, 0) / cycles.length) : null,
+      })),
+    };
+  });
+
+  /** Reservas creadas dentro del rango de Reportería (para la distribución de estados y las tasas). */
+  readonly reportBookings = computed(() => {
+    const range = this.reportRange();
+    return this.bookings().filter((b) => isInRange(b.createdAt, range));
+  });
+
   readonly statusDistribution = computed<StatusDistribution[]>(() => {
-    const bs = this.bookings();
+    const bs = this.reportBookings();
     return ALL_STATUSES.map((s) => ({
       name: s,
       value: bs.filter((b) => b.status === s).length,
@@ -244,11 +349,10 @@ export class DataService {
   });
 
   /**
-   * KPIs resumen para las 4 tarjetas de Reportería. totalReservas sale de
-   * ms-report (últimas 24h); tiempoCicloPromedio también, pero de los
-   * últimos 7 días (solicitud -> devolución, tópico Kafka audit.timeline);
-   * tasaAprobacion y tasaCancelacion se calculan sobre TODAS las reservas
-   * cargadas de ms-campuslab-bookings (no hay ese cálculo en ms-report).
+   * KPIs resumen para las 4 tarjetas de Reportería, todos del rango elegido. totalReservas y
+   * tiempoCicloPromedio salen de ms-report (el ciclo es solicitud -> devolución, tópico Kafka audit.timeline);
+   * tasaAprobacion y tasaCancelacion se calculan con las reservas de ms-campuslab-bookings creadas en el
+   * rango (no hay ese cálculo en ms-report).
    */
   readonly reportKpis = computed(() => {
     const hourly = this.hourlyMetrics();
@@ -256,7 +360,7 @@ export class DataService {
     const avgCycleMinutes = this.cycleTime()?.avgCycleMinutes;
     const tiempoCicloPromedio = avgCycleMinutes != null ? avgCycleMinutes / 60 : 0;
 
-    const bs = this.bookings();
+    const bs = this.reportBookings();
     const aprobadas = bs.filter((b) => b.status !== 'SOLICITADA' && b.status !== 'CANCELADA').length;
     const canceladas = bs.filter((b) => b.status === 'CANCELADA').length;
 
@@ -358,24 +462,23 @@ const SEED_RESOURCES: CatalogResource[] = [
   { id: 501, labId: 5, labName: 'Laboratorio E105', categoryId: 2, categoryName: 'Insumos consumibles', name: 'Guantes de nitrilo (M)', resourceType: 'INSUMO', status: 'DISPONIBLE', quantityTotal: null, quantityAvailable: 2, reorderThreshold: 5, brand: null, model: null, serialNumber: null, unitOfMeasure: 'caja', createdAt: '2026-01-12T09:00:00', updatedAt: '2026-01-12T09:00:00' },
 ];
 
-const SEED_USAGE_BY_HOUR: UsageByHour[] = [
-  { h: '00', impresoras: 0, microscopios: 0, pcs: 1, labs: 0 },
-  { h: '02', impresoras: 0, microscopios: 1, pcs: 2, labs: 1 },
-  { h: '04', impresoras: 1, microscopios: 2, pcs: 3, labs: 2 },
-  { h: '06', impresoras: 3, microscopios: 4, pcs: 5, labs: 5 },
-  { h: '08', impresoras: 8, microscopios: 12, pcs: 14, labs: 18 },
-  { h: '10', impresoras: 15, microscopios: 22, pcs: 20, labs: 24 },
-  { h: '12', impresoras: 12, microscopios: 18, pcs: 16, labs: 20 },
-  { h: '14', impresoras: 10, microscopios: 16, pcs: 18, labs: 17 },
-  { h: '16', impresoras: 9, microscopios: 14, pcs: 15, labs: 14 },
-  { h: '18', impresoras: 6, microscopios: 8, pcs: 10, labs: 8 },
-  { h: '20', impresoras: 4, microscopios: 5, pcs: 6, labs: 5 },
-  { h: '22', impresoras: 2, microscopios: 3, pcs: 4, labs: 3 },
-];
-
 const SEED_EQUIPMENT_STATUS: EquipmentStatusSummary[] = [
   { name: 'Impresoras 3D', ocupado: 65, disponible: 25, mantenimiento: 10 },
   { name: 'Microscopios', ocupado: 40, disponible: 50, mantenimiento: 10 },
   { name: 'PCs Alta Gama', ocupado: 75, disponible: 15, mantenimiento: 10 },
 ];
 
+/** Convierte a número lo que el backend pueda mandar como texto (p. ej. BigDecimal serializado como "826.30"). */
+function toNumberOrNull(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Asegura tipos numéricos en las métricas horarias. Si avgCycleMinutes llegara como texto, "0 + '826.30' + '1171.89'"
+ * se concatenaría y el promedio diario daría NaN: el gráfico de ciclo quedaba vacío en los días con más de un valor.
+ */
+function normalizeHourlyMetric(m: BookingHourlyMetric): BookingHourlyMetric {
+  return { ...m, bookingsCount: Number(m.bookingsCount) || 0, avgCycleMinutes: toNumberOrNull(m.avgCycleMinutes) };
+}

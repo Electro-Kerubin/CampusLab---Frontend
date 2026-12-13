@@ -4,7 +4,11 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { DataService } from '../services/data.service';
 import { AuthService } from '../services/auth.service';
+import { ToastService } from '../services/toast.service';
+import { labIcon, resourceIcon } from '../shared/resource-icons';
+import { AdjustStockModalComponent } from '../components/adjust-stock-modal.component';
 import {
+  CatalogResource,
   CatalogTab,
   ResourceType,
   ResourceStatus,
@@ -12,6 +16,7 @@ import {
   RESOURCE_STATUS_CLASSES,
   LabRequest,
   CreateResourceRequest,
+  StockAdjustRequest,
 } from '../models';
 import {
   LucideAngularModule,
@@ -23,6 +28,8 @@ import {
   Package,
   X,
 } from 'lucide-angular';
+import { matchesText, resourceLabel } from '../shared/text-search';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 const TAB_RESOURCE_TYPE: Record<Exclude<CatalogTab, 'labs'>, ResourceType> = {
   equipment: 'EQUIPO',
@@ -244,7 +251,14 @@ export class NewResourceModalComponent {
 @Component({
   selector: 'app-catalog-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, LucideAngularModule, NewLabModalComponent, NewResourceModalComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    LucideAngularModule,
+    NewLabModalComponent,
+    NewResourceModalComponent,
+    AdjustStockModalComponent,
+  ],
   template: `
     <div class="p-4 sm:p-8">
       @if (showLabModal()) {
@@ -255,6 +269,14 @@ export class NewResourceModalComponent {
           [resourceType]="activeResourceType()"
           (close)="showResourceModal.set(false)"
           (saved)="onResourceSaved($event)"
+        />
+      }
+      @if (adjustTarget(); as target) {
+        <app-adjust-stock-modal
+          [resource]="target"
+          [submitting]="adjusting()"
+          (dismissed)="closeAdjustStock()"
+          (confirm)="onAdjustStock(target, $event)"
         />
       }
 
@@ -281,14 +303,14 @@ export class NewResourceModalComponent {
         <div class="mb-4 text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{{ actionError() }}</div>
       }
 
-      <div class="flex gap-1 bg-gray-100 rounded-lg p-1 mb-5 w-fit">
+      <div class="flex gap-1 bg-gray-100 rounded-lg p-1 mb-5 w-fit max-w-full overflow-x-auto">
         @for (t of tabs(); track t.id) {
           <button
             (click)="tab.set(t.id)"
-            class="flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-all"
+            class="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-2 whitespace-nowrap rounded-md text-sm font-medium transition-all"
             [class]="tab() === t.id ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'"
           >
-            <lucide-icon [img]="t.icon" size="14" />
+            <lucide-icon [img]="t.icon" size="14" class="hidden sm:inline-flex" />
             {{ t.label }}
             <span class="text-xs px-1.5 py-0.5 rounded-full font-semibold"
                   [class]="tab() === t.id ? 'bg-[#5cb85c] text-white' : 'bg-gray-200 text-gray-500'">
@@ -313,9 +335,14 @@ export class NewResourceModalComponent {
           @for (lab of filteredLabs(); track lab.id) {
             <div class="bg-white border border-gray-200 rounded-xl p-6 shadow-sm hover:shadow-md transition-shadow">
               <div class="flex items-start justify-between mb-3">
-                <div>
-                  <span class="text-xs font-mono text-gray-400">#{{ lab.id }}</span>
-                  <h3 class="font-semibold text-gray-900 text-sm mt-0.5">{{ lab.name }}</h3>
+                <div class="flex items-start gap-3">
+                  <div class="w-10 h-10 shrink-0 rounded-lg bg-[#5cb85c]/10 text-[#449d44] flex items-center justify-center" aria-hidden="true">
+                    <lucide-icon [img]="labIcon(lab)" size="20" />
+                  </div>
+                  <div>
+                    <span class="text-xs font-mono text-gray-400">#{{ lab.id }}</span>
+                    <h3 class="font-semibold text-gray-900 text-sm mt-0.5">{{ lab.name }}</h3>
+                  </div>
                 </div>
                 <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-gray-100 text-gray-600">
                   {{ resourceCountForLab(lab.id) }} recursos
@@ -349,7 +376,12 @@ export class NewResourceModalComponent {
                 @for (eq of filteredEquipment(); track eq.id) {
                   <tr class="hover:bg-gray-50 transition-colors">
                     <td class="px-4 py-3 font-mono text-xs text-gray-400">#{{ eq.id }}</td>
-                    <td class="px-4 py-3 font-medium text-gray-900">{{ eq.name }}</td>
+                    <td class="px-4 py-3 font-medium text-gray-900">
+                      <span class="flex items-center gap-2">
+                        <lucide-icon [img]="resourceIcon(eq)" size="16" class="text-[#449d44] shrink-0" aria-hidden="true" />
+                        {{ eq.name }}
+                      </span>
+                    </td>
                     <td class="px-4 py-3 hidden md:table-cell text-xs text-gray-500">{{ eq.labName || ('Lab #' + eq.labId) }}</td>
                     <td class="px-4 py-3">
                       <div class="flex items-center gap-2">
@@ -366,7 +398,7 @@ export class NewResourceModalComponent {
                     </td>
                     <td class="px-4 py-3">
                       @if (canAdjustStock()) {
-                        <button (click)="promptAdjustStock(eq.id, eq.name)" class="text-xs text-[#5cb85c] hover:text-[#449d44] font-medium">Ajustar stock</button>
+                        <button (click)="openAdjustStock(eq)" class="text-xs text-[#5cb85c] hover:text-[#449d44] font-medium">Ajustar stock</button>
                       }
                     </td>
                   </tr>
@@ -399,7 +431,12 @@ export class NewResourceModalComponent {
                 @for (sup of filteredSupplies(); track sup.id) {
                   <tr class="hover:bg-gray-50 transition-colors" [class]="isLowStock(sup) ? 'bg-red-50/40' : ''">
                     <td class="px-4 py-3 font-mono text-xs text-gray-400">#{{ sup.id }}</td>
-                    <td class="px-4 py-3 font-medium text-gray-900">{{ sup.name }}</td>
+                    <td class="px-4 py-3 font-medium text-gray-900">
+                      <span class="flex items-center gap-2">
+                        <lucide-icon [img]="resourceIcon(sup)" size="16" class="text-[#449d44] shrink-0" aria-hidden="true" />
+                        {{ sup.name }}
+                      </span>
+                    </td>
                     <td class="px-4 py-3 hidden md:table-cell text-xs text-gray-500">{{ sup.labName || ('Lab #' + sup.labId) }}</td>
                     <td class="px-4 py-3">
                       <span class="font-bold text-sm" [class]="isLowStock(sup) ? 'text-red-600' : 'text-gray-900'">{{ sup.quantityAvailable ?? 0 }}</span>
@@ -415,7 +452,7 @@ export class NewResourceModalComponent {
                     </td>
                     <td class="px-4 py-3">
                       @if (canAdjustStock()) {
-                        <button (click)="promptAdjustStock(sup.id, sup.name)" class="text-xs text-[#5cb85c] hover:text-[#449d44] font-medium">Ajustar stock</button>
+                        <button (click)="openAdjustStock(sup)" class="text-xs text-[#5cb85c] hover:text-[#449d44] font-medium">Ajustar stock</button>
                       }
                     </td>
                   </tr>
@@ -435,8 +472,11 @@ export class NewResourceModalComponent {
 })
 export class CatalogPageComponent {
   private dataService = inject(DataService);
+  private toast = inject(ToastService);
   auth = inject(AuthService);
 
+  readonly labIcon = labIcon;
+  readonly resourceIcon = resourceIcon;
   readonly Plus = Plus;
   readonly Search = Search;
   readonly Edit2 = Edit2;
@@ -456,7 +496,16 @@ export class CatalogPageComponent {
 
   tab = signal<CatalogTab>('labs');
   private route = inject(ActivatedRoute);
-  search = signal(this.route.snapshot.queryParamMap.get('q') ?? '');
+  search = signal('');
+
+  constructor() {
+    // ?tab= y ?q= llegan de las alertas y del buscador de arriba, también con esta pantalla ya abierta
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
+      const tab = params.get('tab');
+      if (tab === 'labs' || tab === 'equipment' || tab === 'supplies') this.tab.set(tab);
+      this.search.set(params.get('q') ?? '');
+    });
+  }
   showLabModal = signal(false);
   showResourceModal = signal(false);
   actionError = signal<string | null>(null);
@@ -475,20 +524,18 @@ export class CatalogPageComponent {
   });
 
   filteredLabs = computed(() => {
-    const term = this.search().toLowerCase();
-    return this.dataService.labs().filter(
-      (l) => l.name.toLowerCase().includes(term) || (l.location ?? '').toLowerCase().includes(term)
-    );
+    const term = this.search();
+    return this.dataService.labs().filter((l) => matchesText(term, l.name, l.location));
   });
 
   filteredEquipment = computed(() => {
-    const term = this.search().toLowerCase();
-    return this.dataService.equipment().filter((e) => e.name.toLowerCase().includes(term));
+    const term = this.search();
+    return this.dataService.equipment().filter((e) => matchesText(term, e.name, e.labName, resourceLabel(e)));
   });
 
   filteredSupplies = computed(() => {
-    const term = this.search().toLowerCase();
-    return this.dataService.supplies().filter((s) => s.name.toLowerCase().includes(term));
+    const term = this.search();
+    return this.dataService.supplies().filter((s) => matchesText(term, s.name, s.labName, resourceLabel(s)));
   });
 
   resourceCountForLab(labId: number): number {
@@ -522,10 +569,15 @@ export class CatalogPageComponent {
 
   onLabSaved(payload: LabRequest): void {
     this.dataService.createLab(payload).subscribe({
-      next: () => this.showLabModal.set(false),
+      next: (lab) => {
+        this.showLabModal.set(false);
+        this.toast.success(`Laboratorio «${lab?.name ?? payload.name}» creado correctamente.`);
+      },
       error: (err) => {
         console.error('Error al crear laboratorio:', err);
-        this.actionError.set(err?.error?.message || 'No se pudo crear el laboratorio (¿tu rol tiene permiso de ADMIN?).');
+        const msg = err?.error?.message || 'No se pudo crear el laboratorio (¿tu rol tiene permiso de ADMIN?).';
+        this.actionError.set(msg);
+        this.toast.error(msg);
       },
     });
   }
@@ -535,33 +587,53 @@ export class CatalogPageComponent {
   }
 
   onResourceSaved(payload: CreateResourceRequest): void {
+    const kind = payload.resourceType === 'INSUMO' ? 'Insumo' : 'Equipo';
     this.dataService.createResource(payload).subscribe({
-      next: () => this.showResourceModal.set(false),
+      next: (resource) => {
+        this.showResourceModal.set(false);
+        this.toast.success(`${kind} «${resource?.name ?? payload.name}» creado correctamente.`);
+      },
       error: (err) => {
         console.error('Error al crear recurso:', err);
-        this.actionError.set(err?.error?.message || 'No se pudo crear el recurso (¿tu rol tiene permiso de ADMIN?).');
+        const msg = err?.error?.message || `No se pudo crear el ${kind.toLowerCase()} (¿tu rol tiene permiso de ADMIN?).`;
+        this.actionError.set(msg);
+        this.toast.error(msg);
       },
     });
   }
 
-  promptAdjustStock(id: number, name: string): void {
+  // --- Ajustar stock (modal) ---
+  /** Recurso cuyo stock se está ajustando; null = modal cerrado. */
+  adjustTarget = signal<CatalogResource | null>(null);
+  adjusting = signal(false);
+
+  openAdjustStock(resource: CatalogResource): void {
     this.actionError.set(null);
-    const input = window.prompt(
-      `Ajustar stock de "${name}"\nIngresa la cantidad a sumar (positivo) o restar (negativo):`,
-      '0'
-    );
-    if (input === null) return;
+    this.adjustTarget.set(resource);
+  }
 
-    const delta = Number(input);
-    if (!Number.isFinite(delta) || delta === 0) {
-      this.actionError.set('Ingresa un número distinto de 0.');
-      return;
-    }
+  closeAdjustStock(): void {
+    if (!this.adjusting()) this.adjustTarget.set(null);
+  }
 
-    this.dataService.adjustStock(id, { delta }).subscribe({
+  /** Envía el ajuste. Si falla, el modal queda abierto para corregir y el motivo llega en un toast. */
+  onAdjustStock(resource: CatalogResource, request: StockAdjustRequest): void {
+    const { delta } = request;
+    const before = resource.quantityAvailable ?? 0;
+    const unit = resource.unitOfMeasure ? ` ${resource.unitOfMeasure}` : '';
+    this.adjusting.set(true);
+    this.dataService.adjustStock(resource.id, request).subscribe({
+      next: (updated) => {
+        this.adjusting.set(false);
+        this.adjustTarget.set(null);
+        const after = updated?.quantityAvailable ?? before + delta;
+        const verb = delta > 0 ? `Se sumaron ${delta}` : `Se restaron ${-delta}`;
+        this.toast.success(`${verb}${unit} a «${resource.name}». Disponible: ${before} → ${after}.`);
+      },
       error: (err) => {
+        this.adjusting.set(false);
         console.error('Error al ajustar stock:', err);
-        this.actionError.set(err?.error?.message || 'No se pudo ajustar el stock.');
+        this.toast.error(`No se pudo ajustar el stock: ${err?.error?.message || 'intenta de nuevo.'}`);
       },
     });
   }
