@@ -1,9 +1,10 @@
-import { Component, inject, computed } from '@angular/core';
+import { Component, DestroyRef, inject, computed, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
 import { DataService } from '../services/data.service';
 import { SCREEN_ROLES } from '../services/permissions';
 import { AuthService } from '../services/auth.service';
+import { buildTodayOccupancy } from '../shared/today-occupancy';
 import {
   LucideAngularModule,
   TrendingUp,
@@ -18,13 +19,16 @@ import {
   ChartConfiguration,
   ChartOptions,
   ChartType,
+  TooltipItem,
 } from 'chart.js';
+
+import { DashboardAlertsComponent } from '../components/dashboard-alerts.component';
 
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
   imports: [
-    CommonModule,
+    DashboardAlertsComponent, CommonModule,
     BaseChartDirective,
     LucideAngularModule,
   ],
@@ -45,6 +49,8 @@ import {
           </button>
         }
       </div>
+
+      <app-dashboard-alerts />
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
@@ -142,20 +148,26 @@ import {
         <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
           <div class="flex items-center justify-between mb-4">
             <div>
-              <h3 class="font-semibold text-gray-900 text-sm">Uso de Laboratorios (Hoy)</h3>
-              <p class="text-xs text-gray-400 mt-0.5">Actividad por hora</p>
+              <h3 class="font-semibold text-gray-900 text-sm">Ocupación de Hoy por Hora</h3>
+              <p class="text-xs text-gray-400 mt-0.5">
+                Reservas que ocupan cada hora, según su estado actual. Las canceladas no se cuentan.
+              </p>
             </div>
-            <button class="text-gray-400 hover:text-gray-600">
-              <lucide-icon [img]="MoreHorizontal" size="16" />
-            </button>
+            <span class="text-xs font-semibold text-gray-500 bg-gray-50 px-2 py-1 rounded shrink-0">
+              {{ occupancy().total }} reserva(s) hoy
+            </span>
           </div>
-          <div style="height: 180px;">
-            <canvas baseChart
-                    [data]="labUsageChartData()"
-                    [options]="labUsageChartOptions"
-                    [type]="lineChartType">
-            </canvas>
-          </div>
+          @if (occupancy().total === 0) {
+            <div class="h-[180px] flex items-center justify-center text-xs text-gray-400">No hay reservas para hoy</div>
+          } @else {
+            <div style="height: 180px;">
+              <canvas baseChart
+                      [data]="occupancyChartData()"
+                      [options]="occupancyChartOptions"
+                      [type]="barChartType">
+              </canvas>
+            </div>
+          }
         </div>
       </div>
 
@@ -244,84 +256,105 @@ export class DashboardPageComponent {
     () => this.circleCirc - (this.data.equipmentOccupancy().pct / 100) * this.circleCirc
   );
 
-  readonly lineChartType: ChartType = 'line';
   readonly barChartType: ChartType = 'bar';
 
-  labUsageChartData = computed<ChartConfiguration['data']>(() => ({
-    labels: this.data.usageByHour().map((d) => d.h),
-    datasets: [
-      {
-        label: 'Uso de Labs',
-        data: this.data.usageByHour().map((d) => d.labs),
-        borderColor: '#5cb85c',
-        backgroundColor: 'rgba(92,184,92,0.1)',
-        borderWidth: 2,
-        tension: 0.4,
-        pointRadius: 0,
-      },
-      {
-        label: 'Impresoras 3D',
-        data: this.data.usageByHour().map((d) => d.impresoras),
-        borderColor: '#f59e0b',
-        backgroundColor: 'rgba(245,158,11,0.1)',
-        borderWidth: 1.5,
-        tension: 0.4,
-        pointRadius: 0,
-      },
-      {
-        label: 'Microscopios',
-        data: this.data.usageByHour().map((d) => d.microscopios),
-        borderColor: '#60a5fa',
-        backgroundColor: 'rgba(96,165,250,0.1)',
-        borderWidth: 1.5,
-        tension: 0.4,
-        pointRadius: 0,
-      },
-      {
-        label: 'PCs Alta Gama',
-        data: this.data.usageByHour().map((d) => d.pcs),
-        borderColor: '#a78bfa',
-        backgroundColor: 'rgba(167,139,250,0.1)',
-        borderWidth: 1.5,
-        tension: 0.4,
-        pointRadius: 0,
-      },
-    ],
-  }));
+  /** Hora actual, refrescada cada minuto: la hora marcada como "ahora" avanza sola. */
+  readonly now = signal(new Date());
 
-  labUsageChartOptions: ChartOptions = {
+  constructor() {
+    const timer = setInterval(() => this.now.set(new Date()), 60_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+  }
+
+  /** Se recalcula con la lista de reservas: cambiar el estado de una reserva actualiza el gráfico al instante. */
+  readonly occupancy = computed(() =>
+    buildTodayOccupancy(this.data.bookings(), this.data.resources(), this.now())
+  );
+
+  occupancyChartData = computed<ChartConfiguration['data']>(() => {
+    const o = this.occupancy();
+    return {
+      labels: o.labels.map((l, i) => (i === o.currentIndex ? `${l} · ahora` : l)),
+      datasets: o.series.map((s) => ({
+        label: s.label,
+        data: s.data,
+        backgroundColor: s.color,
+        borderWidth: 0,
+        borderRadius: 3,
+        stack: 'ocupacion',
+      })),
+    };
+  });
+
+  occupancyChartOptions: ChartOptions = {
     responsive: true,
     maintainAspectRatio: false,
     plugins: {
-      legend: { labels: { font: { size: 10 } } },
-      tooltip: { bodyFont: { size: 11 } },
+      legend: { position: 'bottom', labels: { font: { size: 10 }, boxWidth: 10, boxHeight: 10 } },
+      tooltip: {
+        mode: 'index',
+        bodyFont: { size: 11 },
+        filter: (item) => (item.raw as number) > 0,
+        callbacks: {
+          title: (items) => {
+            const h = this.occupancy().hours[items[0]?.dataIndex ?? 0];
+            return `${String(h).padStart(2, '0')}:00 – ${String(h + 1).padStart(2, '0')}:00`;
+          },
+          label: (c) => ` ${c.dataset.label}: ${c.raw}`,
+          footer: (items: TooltipItem<ChartType>[]) => {
+            const labs = this.occupancy().labsByHour[items[0]?.dataIndex] ?? [];
+            if (!labs.length) return '';
+            const shown = labs.slice(0, 4).map(([name, n]) => `• ${name} (${n})`);
+            if (labs.length > 4) shown.push(`• y ${labs.length - 4} más`);
+            return ['Laboratorios ocupados:', ...shown];
+          },
+        },
+      },
     },
     scales: {
-      x: { ticks: { font: { size: 10 }, color: '#9ca3af' }, grid: { color: '#f0f0f0' } },
-      y: { ticks: { font: { size: 10 }, color: '#9ca3af' }, grid: { color: '#f0f0f0' } },
+      x: { stacked: true, ticks: { font: { size: 10 }, color: '#9ca3af' }, grid: { display: false } },
+      y: {
+        stacked: true,
+        beginAtZero: true,
+        title: { display: true, text: 'Reservas', font: { size: 10 }, color: '#9ca3af' },
+        ticks: { font: { size: 10 }, color: '#9ca3af', precision: 0 },
+        grid: { color: '#f0f0f0' },
+      },
     },
   };
 
+  /**
+   * El BFF entrega CANTIDADES de equipos por categoría. Cada barra muestra el % dentro de su categoría (todas llegan
+   * a 100 %, así se comparan categorías de distinto tamaño) y el tooltip muestra la cantidad real.
+   */
+  readonly equipmentPct = computed(() =>
+    this.data.equipmentStatus().map((d) => {
+      const total = d.ocupado + d.disponible + d.mantenimiento;
+      const pct = (n: number) => (total ? Math.round((n / total) * 1000) / 10 : 0);
+      return { ...d, total, pOcupado: pct(d.ocupado), pDisponible: pct(d.disponible), pMantenimiento: pct(d.mantenimiento) };
+    })
+  );
+
   equipmentChartData = computed<ChartConfiguration['data']>(() => ({
-    labels: this.data.equipmentStatus().map((d) => d.name),
+    labels: this.equipmentPct().map((d) => d.name),
     datasets: [
       {
         label: 'Ocupado',
-        data: this.data.equipmentStatus().map((d) => d.ocupado),
+        data: this.equipmentPct().map((d) => d.pOcupado),
         backgroundColor: '#5cb85c',
         borderWidth: 0,
         stack: 'a',
       },
       {
         label: 'Disponible',
-        data: this.data.equipmentStatus().map((d) => d.disponible),
+        data: this.equipmentPct().map((d) => d.pDisponible),
         backgroundColor: '#a8d5a8',
         borderWidth: 0,
         stack: 'a',
       },
       {
         label: 'Mantenimiento',
-        data: this.data.equipmentStatus().map((d) => d.mantenimiento),
+        data: this.equipmentPct().map((d) => d.pMantenimiento),
         backgroundColor: '#fbbf24',
         borderWidth: 0,
         stack: 'a',
@@ -337,7 +370,13 @@ export class DashboardPageComponent {
       legend: { display: false },
       tooltip: {
         bodyFont: { size: 11 },
-        callbacks: { label: (c) => `${c.dataset.label}: ${c.raw}%` },
+        callbacks: {
+          label: (c) => {
+            const d = this.equipmentPct()[c.dataIndex];
+            const count = [d.ocupado, d.disponible, d.mantenimiento][c.datasetIndex];
+            return `${c.dataset.label}: ${count} de ${d.total} equipo(s) (${c.raw}%)`;
+          },
+        },
       },
     },
     scales: {

@@ -1,4 +1,4 @@
-export type PageId = 'dashboard' | 'bookings' | 'catalog' | 'reports' | 'audit';
+export type PageId = 'dashboard' | 'bookings' | 'calendar' | 'scan' | 'catalog' | 'reports' | 'audit';
 
 export type BookingStatus =
   | 'SOLICITADA'
@@ -34,6 +34,8 @@ export interface Booking {
   resourceId: number;
   resourceNombre: string | null;
   studentEmail: string;
+  /** Nombre de quien reservó; el backend solo lo envía a técnico, admin y al dueño. */
+  studentName?: string | null;
   purpose: string;
   startTime: string;
   endTime: string;
@@ -106,6 +108,22 @@ export interface StockAdjustRequest {
   delta: number;
   referenceBookingId?: number;
   note?: string;
+  /** Unidades nuevas: lo agregado se suma también al total. */
+  increaseTotal?: boolean;
+  /** Baja definitiva: lo retirado se descuenta también del total. */
+  decreaseTotal?: boolean;
+}
+
+export type StockMovementType = 'ENTRADA' | 'SALIDA' | 'RESERVA' | 'DEVOLUCION' | 'AJUSTE';
+
+export interface StockMovement {
+  id: number;
+  movementType: StockMovementType;
+  quantity: number;
+  referenceBookingId: number | null;
+  occurredAt: string;
+  note: string | null;
+  performedBy: string | null;
 }
 
 export interface AuditEvent {
@@ -131,14 +149,6 @@ export interface CreateBookingRequest {
 
 export interface UpdateBookingStatusRequest {
   status: BookingStatus;
-}
-
-export interface UsageByHour {
-  h: string;
-  impresoras: number;
-  microscopios: number;
-  pcs: number;
-  labs: number;
 }
 
 export interface EquipmentStatusSummary {
