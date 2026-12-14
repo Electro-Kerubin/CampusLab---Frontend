@@ -9,7 +9,6 @@ import {
   LucideAngularModule,
   TrendingUp,
   AlertCircle,
-  Settings,
   MoreHorizontal,
   RefreshCw,
   Plus,
@@ -148,7 +147,7 @@ import { DashboardAlertsComponent } from '../components/dashboard-alerts.compone
         <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
           <div class="flex items-center justify-between mb-4">
             <div>
-              <h3 class="font-semibold text-gray-900 text-sm">Ocupación de Hoy por Hora</h3>
+              <h3 class="font-semibold text-gray-900 text-sm">{{ canSeeAllBookings() ? 'Ocupación de Hoy por Hora' : 'Mis Reservas de Hoy por Hora' }}</h3>
               <p class="text-xs text-gray-400 mt-0.5">
                 Reservas que ocupan cada hora, según su estado actual. Las canceladas no se cuentan.
               </p>
@@ -198,21 +197,38 @@ import { DashboardAlertsComponent } from '../components/dashboard-alerts.compone
       </div>
 
       @if (canSeeDlq()) {
-        <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
+        <div class="bg-white rounded-xl border p-6 shadow-sm" data-dlq
+             [class]="data.dlqStatus()?.status === 'ALERT' ? 'border-red-300' : 'border-gray-200'">
           <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
-            <div>
-              <h3 class="font-semibold text-gray-900 text-sm">Mensajería · Mensajes Fallidos</h3>
-            </div>
-            <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-yellow-100 text-yellow-700">
-              En mantención
-            </span>
+            <h3 class="font-semibold text-gray-900 text-sm">Mensajería · Mensajes Fallidos</h3>
+            @switch (data.dlqStatus()?.status) {
+              @case ('OK') {
+                <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-green-100 text-green-700">Sin errores</span>
+              }
+              @case ('ALERT') {
+                <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-red-100 text-red-700">
+                  Alerta: {{ data.dlqStatus()!.totalInDlq }} en colas de error
+                </span>
+              }
+              @default {
+                <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-gray-100 text-gray-500">Sin datos</span>
+              }
+            }
           </div>
 
-          <div class="flex flex-col items-center justify-center py-8 gap-3 text-gray-400">
-            <lucide-icon [img]="Settings" size="36" class="animate-spin" style="animation-duration: 40s" />
-            <p class="text-sm font-medium text-gray-500">En mantención</p>
-            <p class="text-xs text-gray-400">Funcionalidad en desarrollo</p>
-          </div>
+          @if (data.dlqStatus()?.queues?.length) {
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              @for (q of data.dlqStatus()!.queues; track q.queue) {
+                <div class="rounded-lg border p-3" [class]="q.failed > 0 ? 'border-red-200 bg-red-50' : 'border-gray-100 bg-gray-50'">
+                  <p class="text-xs font-semibold text-gray-700">{{ q.label }}</p>
+                  <p class="text-2xl font-bold" [class]="q.failed > 0 ? 'text-red-600' : 'text-gray-900'">{{ q.failed }}</p>
+                  <p class="text-[10px] text-gray-400">fallidos · {{ q.pending }} pendientes</p>
+                </div>
+              }
+            </div>
+          } @else {
+            <p class="text-xs text-gray-400">No se pudo consultar el estado de las colas.</p>
+          }
         </div>
       }
 
@@ -241,7 +257,6 @@ export class DashboardPageComponent {
 
   readonly TrendingUp = TrendingUp;
   readonly AlertCircle = AlertCircle;
-  readonly Settings = Settings;
   readonly MoreHorizontal = MoreHorizontal;
   readonly RefreshCw = RefreshCw;
   readonly Plus = Plus;
@@ -249,6 +264,7 @@ export class DashboardPageComponent {
   data = this.dataService;
 
   readonly canSeeDlq = computed(() => this.auth.hasAnyRole('ADMIN', 'TECNICO'));
+  readonly canSeeAllBookings = computed(() => this.auth.hasAnyRole('ADMIN', 'TECNICO'));
   readonly canBook = computed(() => this.auth.hasAnyRole(...SCREEN_ROLES.bookings));
 
   readonly circleCirc = 2 * Math.PI * 36;
@@ -263,7 +279,12 @@ export class DashboardPageComponent {
 
   constructor() {
     const timer = setInterval(() => this.now.set(new Date()), 60_000);
-    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    // Las colas de error se vuelven a consultar solas para que la alerta aparezca sin recargar la página
+    const dlqTimer = this.canSeeDlq() ? setInterval(() => this.data.loadDlqStatus(), 30_000) : undefined;
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      clearInterval(dlqTimer);
+    });
   }
 
   /** Se recalcula con la lista de reservas: cambiar el estado de una reserva actualiza el gráfico al instante. */

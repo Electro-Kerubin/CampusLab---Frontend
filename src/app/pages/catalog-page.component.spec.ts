@@ -148,12 +148,12 @@ describe('CatalogPageComponent', () => {
       expect(button('Ajustar stock')).toBeDefined();
     });
 
-    it('TECNICO: solo lectura del catálogo, pero puede ajustar stock', () => {
+    it('TECNICO: solo lectura del catálogo, sin ajustar stock (el backend solo lo permite a ADMIN)', () => {
       create(['TECNICO'], 'Técnico');
       expect(text()).toContain('Tu rol (Técnico) tiene acceso de solo lectura al catálogo');
       expect(button('Agregar')).toBeUndefined();
       goToTab('equipment');
-      expect(button('Ajustar stock')).toBeDefined();
+      expect(button('Ajustar stock')).toBeUndefined();
     });
 
     it('ESTUDIANTE: ni agrega ni ajusta stock', () => {
@@ -190,7 +190,7 @@ describe('CatalogPageComponent', () => {
     };
 
     beforeEach(() => {
-      create(['TECNICO']);
+      create(['ADMIN']);
       goToTab('supplies');
       spyOn(window, 'prompt'); // ya no se usa el prompt del navegador
     });

@@ -115,17 +115,18 @@ describe('acción al escanear', () => {
   it('ofrece el siguiente paso según el estado', () => {
     expect(scanAction(today('APROBADA'), now).next).toBe('EN_PREPARACION');
     expect(scanAction(today('EN_PREPARACION'), now).next).toBe('EN_USO');
-    expect(scanAction(today('EN_USO'), now)).toEqual({ next: 'DEVUELTA', label: 'Recibir devolución', message: '' });
+    expect(scanAction(today('EN_USO'), now)).toEqual({ next: 'DEVUELTA', label: 'Recibir devolución', message: '', canCancel: false });
   });
 
   it('no ofrece nada si no corresponde, y avisa el motivo', () => {
-    for (const status of ['SOLICITADA', 'DEVUELTA', 'CANCELADA'] as BookingStatus[]) {
+    expect(scanAction(today('SOLICITADA'), now)).toEqual(jasmine.objectContaining({ next: 'APROBADA', canCancel: true }));
+    for (const status of ['DEVUELTA', 'CANCELADA'] as BookingStatus[]) {
       expect(scanAction(today(status), now).next).toBeNull();
     }
     const tomorrow = booking(1, 'APROBADA', '2026-12-13T09:00:00', '2026-12-13T11:00:00');
     expect(scanAction(tomorrow, now).message).toContain('13-12-2026');
     const old = booking(1, 'EN_PREPARACION', '2026-12-10T09:00:00', '2026-12-10T11:00:00');
-    expect(scanAction(old, now)).toEqual({ next: null, label: '', message: 'El horario de la reserva ya pasó.' });
+    expect(scanAction(old, now)).toEqual({ next: null, label: '', message: 'El horario de la reserva ya pasó.', canCancel: true });
     const late = booking(1, 'EN_USO', '2026-12-10T09:00:00', '2026-12-10T11:00:00');
     expect(scanAction(late, now).message).toBe('Devolución atrasada.');
   });
