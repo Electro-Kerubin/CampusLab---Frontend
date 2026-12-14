@@ -11,6 +11,8 @@ interface ScanAction {
   next: BookingStatus | null;
   label: string;
   message: string;
+  /** Se puede cancelar mientras el equipo no se haya entregado. */
+  canCancel: boolean;
 }
 
 const STATUS_LABELS: Record<BookingStatus, string> = {
@@ -24,21 +26,20 @@ const STATUS_LABELS: Record<BookingStatus, string> = {
 
 /** Qué puede hacer el técnico con la reserva escaneada en este momento. */
 export function scanAction(b: Booking, now: Date): ScanAction {
-  const none = (message: string): ScanAction => ({ next: null, label: '', message });
-  if (b.status === 'SOLICITADA') return none('La reserva todavía no está aprobada.');
+  const canCancel = b.status === 'SOLICITADA' || b.status === 'APROBADA' || b.status === 'EN_PREPARACION';
+  const none = (message: string): ScanAction => ({ next: null, label: '', message, canCancel });
+  const step = (next: BookingStatus, label: string, message = ''): ScanAction => ({ next, label, message, canCancel });
   if (b.status === 'CANCELADA') return none('La reserva fue cancelada: no se entrega nada.');
   if (b.status === 'DEVUELTA') return none('La reserva ya fue devuelta.');
 
   const late = new Date(b.endTime).getTime() < now.getTime();
-  if (b.status === 'EN_USO') {
-    return { next: 'DEVUELTA', label: 'Recibir devolución', message: late ? 'Devolución atrasada.' : '' };
-  }
+  if (b.status === 'EN_USO') return step('DEVUELTA', 'Recibir devolución', late ? 'Devolución atrasada.' : '');
   if (late) return none('El horario de la reserva ya pasó.');
+  // Aprobar no entrega nada todavía: se puede hacer antes del día reservado
+  if (b.status === 'SOLICITADA') return step('APROBADA', 'Aprobar', 'La reserva todavía no está aprobada.');
   const day = b.startTime.slice(0, 10);
   if (day > toIsoDate(now)) return none(`La reserva es para el ${formatDay(day)}, no para hoy.`);
-  return b.status === 'APROBADA'
-    ? { next: 'EN_PREPARACION', label: 'Marcar en preparación', message: '' }
-    : { next: 'EN_USO', label: 'Entregar', message: '' };
+  return b.status === 'APROBADA' ? step('EN_PREPARACION', 'Marcar en preparación') : step('EN_USO', 'Entregar');
 }
 
 @Component({
@@ -69,6 +70,19 @@ export function scanAction(b: Booking, now: Date): ScanAction {
                 {{ saving() ? 'Guardando…' : a.label }}
               </button>
             }
+            @if (a.canCancel) {
+              @if (confirmingCancel()) {
+                <p class="text-xs text-red-700 text-center">¿Cancelar la reserva? No se puede deshacer.</p>
+                <div class="flex gap-2">
+                  <button type="button" (click)="confirmingCancel.set(false)" [disabled]="saving()" class="flex-1 border border-gray-200 rounded-lg py-2 text-sm text-gray-600 hover:bg-gray-50">No, volver</button>
+                  <button type="button" (click)="advance('CANCELADA')" [disabled]="saving()" data-confirm-cancel class="flex-1 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-lg py-2 text-sm font-semibold">Sí, cancelar</button>
+                </div>
+              } @else {
+                <button type="button" (click)="confirmingCancel.set(true)" [disabled]="saving()" data-cancel class="w-full border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-60 rounded-lg py-2.5 text-sm font-semibold">
+                  Cancelar reserva
+                </button>
+              }
+            }
           }
         </div>
       } @else {
@@ -88,6 +102,7 @@ export class ScanResultPageComponent {
   readonly booking = signal<Booking | null>(null);
   readonly loading = signal(true);
   readonly saving = signal(false);
+  readonly confirmingCancel = signal(false);
   readonly error = signal('');
   readonly action = computed(() => {
     const b = this.booking();
@@ -108,6 +123,7 @@ export class ScanResultPageComponent {
   private load(raw: string): void {
     this.booking.set(null);
     this.loading.set(true);
+    this.confirmingCancel.set(false);
     const id = Number(raw);
     if (!Number.isInteger(id) || id <= 0) {
       this.fail('El número de reserva no es válido.');
@@ -135,6 +151,7 @@ export class ScanResultPageComponent {
     this.data.updateBookingStatus(b.id, next).subscribe({
       next: (updated) => {
         this.saving.set(false);
+        this.confirmingCancel.set(false);
         this.booking.set(updated);
         this.toast.success(`La reserva #${b.id} pasó a "${this.statusLabel(updated.status)}".`);
       },

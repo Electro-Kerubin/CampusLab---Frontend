@@ -424,7 +424,7 @@ export class NewReservationModalComponent {
 
       <div class="flex items-center justify-between mb-6">
         <div>
-          <h1 class="text-xl font-bold text-gray-900">Gestión de Reservas</h1>
+          <h1 class="text-xl font-bold text-gray-900">{{ canSeeAll() ? 'Gestión de Reservas' : 'Mis Reservas' }}</h1>
         </div>
         @if (canCreateBooking()) {
           <button
@@ -442,6 +442,22 @@ export class NewReservationModalComponent {
         </div>
       }
 
+      @if (canSeeAll()) {
+        <div class="inline-flex mb-4 rounded-lg border border-gray-200 bg-white p-0.5" role="group" aria-label="Qué reservas mostrar">
+          @for (option of scopes; track option.id) {
+            <button
+              type="button"
+              (click)="scope.set(option.id)"
+              [attr.aria-pressed]="scope() === option.id"
+              class="px-4 py-1.5 rounded-md text-xs font-semibold transition-colors"
+              [class]="scope() === option.id ? 'bg-[#1a1d2e] text-white' : 'text-gray-600 hover:text-gray-900'"
+            >
+              {{ option.label }}
+            </button>
+          }
+        </div>
+      }
+
       <div class="flex flex-wrap gap-2 mb-4">
         <button
           (click)="filterStatus.set('ALL')"
@@ -450,7 +466,7 @@ export class NewReservationModalComponent {
             ? 'bg-[#1a1d2e] text-white border-[#1a1d2e]'
             : 'text-gray-600 border-gray-200 hover:border-gray-400'"
         >
-          Todas ({{ data.bookings().length }})
+          Todas ({{ scoped().length }})
         </button>
         @for (s of allStatuses; track s) {
           <button
@@ -722,6 +738,24 @@ export class BookingsPageComponent {
     return this.auth.hasAnyRole('TECNICO', 'ADMIN');
   }
 
+  /** Técnico y Admin ven las reservas de todos; al resto el backend solo le entrega las suyas. */
+  canSeeAll(): boolean {
+    return this.auth.hasAnyRole('TECNICO', 'ADMIN');
+  }
+
+  readonly scopes = [
+    { id: 'all', label: 'Todas las reservas' },
+    { id: 'mine', label: 'Mis reservas' },
+  ] as const;
+  scope = signal<'all' | 'mine'>('all');
+
+  scoped = computed<Booking[]>(() => {
+    const all = this.dataService.bookings();
+    if (this.scope() === 'all') return all;
+    const email = this.auth.currentUser()?.email?.toLowerCase();
+    return all.filter((b) => !!email && b.studentEmail?.toLowerCase() === email);
+  });
+
   private route = inject(ActivatedRoute);
   search = signal(this.route.snapshot.queryParamMap.get('q') ?? '');
   filterStatus = signal<BookingStatus | 'ALL'>('ALL');
@@ -773,7 +807,7 @@ export class BookingsPageComponent {
   counts = computed<Record<string, number>>(() => {
     const acc: Record<string, number> = {};
     for (const s of ALL_STATUSES) {
-      acc[s] = this.dataService.bookings().filter((b) => b.status === s).length;
+      acc[s] = this.scoped().filter((b) => b.status === s).length;
     }
     return acc;
   });
@@ -784,7 +818,7 @@ export class BookingsPageComponent {
     const idMatch = /^#?(\d+)$/.exec(term);
     const id = idMatch ? Number(idMatch[1]) : null;
     const status = this.filterStatus();
-    return this.dataService.bookings().filter((b) => {
+    return this.scoped().filter((b) => {
       const matchSearch =
         id !== null
           ? b.id === id
@@ -846,7 +880,7 @@ export class BookingsPageComponent {
   pageSize = signal<number>(10);
   /** Vuelve a la página 1 cada vez que cambian la búsqueda, el filtro, el orden o el tamaño de página. */
   page = linkedSignal<unknown, number>({
-    source: () => [this.search(), this.filterStatus(), this.pageSize(), this.sortKey(), this.sortDir()],
+    source: () => [this.search(), this.filterStatus(), this.scope(), this.pageSize(), this.sortKey(), this.sortDir()],
     computation: () => 1,
   });
 

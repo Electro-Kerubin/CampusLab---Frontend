@@ -491,7 +491,7 @@ export class CatalogPageComponent {
   }
 
   canAdjustStock(): boolean {
-    return this.auth.hasAnyRole('ADMIN', 'TECNICO');
+    return this.auth.hasRole('ADMIN');
   }
 
   tab = signal<CatalogTab>('labs');

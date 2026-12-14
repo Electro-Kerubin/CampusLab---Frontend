@@ -256,6 +256,25 @@ describe('calendario, escaneo, QR y alertas (pantallas)', () => {
       expect(TestBed.inject(ToastService).toasts()[0].message).toContain('En uso');
     });
 
+    it('una reserva solicitada se puede aprobar o cancelar, confirmando la cancelación', () => {
+      const { http, fixture, root } = open('7');
+      http.expectOne(isBooking).flush(booking({ status: 'SOLICITADA', startTime: '2030-01-10T10:00:00', endTime: '2030-01-10T11:00:00' }));
+      fixture.detectChanges();
+      expect(root.querySelector('[data-action]')!.textContent?.trim()).toBe('Aprobar');
+
+      root.querySelector<HTMLButtonElement>('[data-cancel]')!.click();
+      fixture.detectChanges();
+      http.expectNone((r) => r.method === 'PUT'); // primero pide confirmar
+
+      root.querySelector<HTMLButtonElement>('[data-confirm-cancel]')!.click();
+      const put = http.expectOne((r) => r.method === 'PUT' && r.url.endsWith('/bookings/7/status'));
+      expect(put.request.body).toEqual({ status: 'CANCELADA' });
+      put.flush(booking({ status: 'CANCELADA' }));
+      fixture.detectChanges();
+      expect(root.querySelector('[data-action]')).toBeNull();
+      expect(root.querySelector('[data-cancel]')).toBeNull();
+    });
+
     it('si el cambio falla avisa y vuelve a leer la reserva', () => {
       const { http, fixture } = open('7');
       http.expectOne(isBooking).flush(booking());

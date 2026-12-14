@@ -50,7 +50,7 @@ describe('LayoutComponent', () => {
   };
 
   it('el menú muestra solo las pantallas que permite el rol', () => {
-    expect(menuFor(['TECNICO'])).toEqual(['Dashboard', 'Reservas', 'Calendario', 'Escanear QR', 'Catálogo de Recursos']);
+    expect(menuFor(['TECNICO'])).toEqual(['Dashboard', 'Reservas', 'Calendario', 'Escanear QR', 'Catálogo de Recursos', 'Reportería']);
     expect(menuFor(['ESTUDIANTE'])).toEqual(['Dashboard', 'Reservas']);
     expect(menuFor(['AUDITOR'])).toEqual(['Dashboard', 'Auditoría']);
   });
