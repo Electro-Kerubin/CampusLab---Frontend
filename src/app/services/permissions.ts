@@ -10,6 +10,6 @@ export const SCREEN_ROLES: Readonly<Record<PageId, readonly Role[]>> = {
   calendar: ['ADMIN', 'TECNICO'],
   scan: ['ADMIN', 'TECNICO'],
   catalog: ['ADMIN', 'TECNICO'],
-  reports: ['ADMIN'],
+  reports: ['ADMIN', 'TECNICO'],
   audit: ['ADMIN', 'AUDITOR'],
 };

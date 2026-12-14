@@ -33,7 +33,7 @@ function providers(roles: Role[], roleLabel = roles.join(' / ')) {
     {
       provide: AuthService,
       useValue: {
-        currentUser: () => ({ role: roleLabel }),
+        currentUser: () => ({ role: roleLabel, email: 'Luis@duocuc.cl' }),
         hasAnyRole: (...r: Role[]) => r.some((x) => roles.includes(x)),
       },
     },
@@ -63,6 +63,23 @@ describe('BookingsPageComponent', () => {
     comp = fixture.componentInstance;
     fixture.detectChanges();
   }
+
+  it('el técnico puede alternar entre todas las reservas y las suyas', () => {
+    create(['TECNICO']);
+    expect(root().querySelectorAll('tbody tr').length).toBe(3);
+
+    button('Mis reservas')!.click();
+    fixture.detectChanges();
+    expect(root().querySelectorAll('tbody tr').length).toBe(1);
+    expect(text()).toContain('luis@duocuc.cl');
+    expect(text()).toContain('Todas (1)');
+  });
+
+  it('el estudiante ve "Mis Reservas", sin opción de ver las de otros', () => {
+    create(['ESTUDIANTE']);
+    expect(root().querySelector('h1')!.textContent).toContain('Mis Reservas');
+    expect(button('Todas las reservas')).toBeUndefined();
+  });
 
   it('lista las reservas con recurso, solicitante y estado legible', () => {
     create(['ADMIN']);
